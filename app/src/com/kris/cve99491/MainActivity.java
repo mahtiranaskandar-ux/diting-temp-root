@@ -161,7 +161,7 @@ public class MainActivity extends Activity {
 
         TextView subtitle = new TextView(this);
         subtitle.setText("CVE-2026-99491 - memory-only root via Shizuku ADB shell (uid 2000). "
-                + "diting / 22081212C only.\n\n点击 Root + KernelSU 按钮后点击 RUN ONCE 即可。");
+                + "diting / garnet only.\n\n点击 Root + KernelSU 按钮后点击 RUN ONCE 即可。");
         subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         subtitle.setTextColor(Color.rgb(120, 30, 30));
         subtitle.setPadding(0, dp(2), 0, dp(6));
@@ -374,7 +374,7 @@ public class MainActivity extends Activity {
 
     private void refreshStatus() {
         StringBuilder sb = new StringBuilder();
-        sb.append("package com.kris.cve99491 | target diting only\n");
+        sb.append("package com.kris.cve99491 | target diting / garnet\n");
         boolean alive = ShizukuShell.binderAlive();
         if (!alive) {
             sb.append("Shizuku: NOT RUNNING\n");
@@ -557,8 +557,8 @@ public class MainActivity extends Activity {
         if (!"Enforcing".equals(pf.enforce)) {
             problems.add("SELinux is '" + pf.enforce + "', not Enforcing");
         }
-        if (!"diting".equals(pf.device)) {
-            problems.add("ro.product.device='" + pf.device + "', not diting");
+        if (!"diting".equals(pf.device) && !"garnet".equals(pf.device)) {
+            problems.add("ro.product.device='" + pf.device + "', not diting or garnet");
         }
         if (pf.uptime < 60) {
             problems.add("uptime is " + pf.uptime + "s, need >= 60s after boot");
@@ -634,7 +634,7 @@ public class MainActivity extends Activity {
             if (!line.trim().isEmpty()) append("  " + line);
         }
         if (pf.ok) {
-            append("[+] Preflight PASS: diting, Enforcing, shell domain, uid 2000,"
+            append("[+] Preflight PASS: diting or garnet, Enforcing, shell domain, uid 2000,"
                     + " uptime " + pf.uptime + "s, tracefs/uhid usable.");
         } else {
             append("[-] Preflight FAIL: " + pf.reason);
@@ -645,12 +645,12 @@ public class MainActivity extends Activity {
     // --------------------------------------------------------------- root flows
 
     private void confirmRoot(final boolean ksu) {
-        String msg = "This runs a kernel use-after-free exploit (CVE-2026-99491) on diting.\n\n"
+        String msg = "This runs a kernel use-after-free exploit (CVE-2026-99491) on diting / garnet.\n\n"
                 + "- Memory only: no boot/system/vendor writes, gone after reboot.\n"
                 + "- A reclaim miss can PANIC/REBOOT the device.\n"
                 + "- There is NO automatic retry. After any failure or if SELinux is not"
                 + " Enforcing, reboot and wait >= 60 s before trying again.\n"
-                + "- Requires: diting, Enforcing, uptime >= 60 s, Shizuku started over ADB.\n\n"
+                + "- Requires: diting or garnet, Enforcing, uptime >= 60 s, Shizuku started over ADB.\n\n"
                 + (ksu ? "Variant: full chain + KernelSU late-load (su -c id proof)."
                 : "Variant: in-process euid 0 rootserver + rootcmd.")
                 + "\n\nRun once now?";

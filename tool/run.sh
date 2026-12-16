@@ -112,8 +112,8 @@ main() {
         return 1
     fi
     prod=$(timeout 10 adb -s "$SERIAL" shell getprop ro.product.device 2>/dev/null | tr -d '\r')
-    if [ "$prod" != "diting" ]; then
-        echo "[-] $SERIAL reports '${prod:-unreachable}', not diting; refusing." >&2
+    if [ "$prod" != "diting" ] && [ "$prod" != "garnet" ]; then
+        echo "[-] $SERIAL reports '${prod:-unreachable}', not diting or garnet; refusing." >&2
         return 1
     fi
     adb -s "$SERIAL" shell mkdir -p "$WD"
