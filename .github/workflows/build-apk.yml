@@ -2,29 +2,57 @@ name: Build Diting Temp Root APK
 
 on:
   push:
-    branches: [ feat/support-garnet ]
+    paths-ignore:
+      - "**.md"
+    branches:
+      - feat/support-garnet
+      - main
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
+concurrency:
+  group: "${{ github.workflow }}-${{ github.ref }}"
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
 jobs:
-  build:
+  build-apk:
+    name: Build APK
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
-          java-version: '21'
+          java-version: 21
+          distribution: zulu
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Install build-tools and platform
+      - name: Cache Android SDK components
+        id: cache-android
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.ANDROID_HOME }}/build-tools/34.0.0
+            ${{ env.ANDROID_HOME }}/platforms/android-34
+            ${{ env.ANDROID_HOME }}/ndk/29.0.14206865
+          key: android-sdk-34-ndk29-linux
+
+      - name: Install Android SDK components
+        if: steps.cache-android.outputs.cache-hit != 'true'
         run: |
-          yes | sdkmanager --licenses >/dev/null
-          sdkmanager "build-tools;34.0.0" "platforms;android-34" "ndk;29.0.14206865"
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager --install "build-tools;34.0.0" "platforms;android-34" "ndk;29.0.14206865"
 
       - name: Build APK
         env:
@@ -34,8 +62,71 @@ jobs:
           cd app
           sh build.sh
 
+      - name: Verify APK
+        run: |
+          ls -la app/DitingTempRoot.apk
+          sha256sum app/DitingTempRoot.apk
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: DitingTempRoot-garnet
           path: app/DitingTempRoot.apk
+          archive: false
+          retention-days: 30
+
+  prerelease:
+    name: Create Pre-release
+    needs: build-apk
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/feat/support-garnet' && github.event_name == 'push'
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Prepare release files
+        run: |
+          mkdir -p release-files
+          find artifacts -type f -exec cp {} release-files/ \;
+          cd release-files
+          sha256sum DitingTempRoot.apk > sha256sum.txt
+          cat sha256sum.txt
+
+      - name: Update nightly tag
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f garnet-nightly
+          git push -f origin garnet-nightly
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: garnet-nightly
+          name: "Diting Temp Root — Garnet Nightly"
+          body: |
+            Automated build with **garnet** support.
+
+            - Commit: `${{ github.sha }}`
+            - Branch: `${{ github.ref_name }}`
+
+            ### Install
+            ```sh
+            adb install -r DitingTempRoot.apk
+            ```
+          prerelease: true
+          files: release-files/*
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
