@@ -476,17 +476,21 @@ static int ksu_install_userspace(void)
     (void)unlink("/data/adb/ksu/bin/ksud");
     (void)symlink(KSU_KSud, "/data/adb/ksu/bin/su");
     (void)symlink(KSU_KSud, "/data/adb/ksu/bin/ksud");
-    printf("[ksu] stage: %s install\n", KSU_KSud);
-    if (run_capture((char *const *)install, out, sizeof out, 60000) != 0) {
-        printf("[!] ksu: install rc!=0: %s\n", out);
-        fails++;
-    }
-    /* su_compat/shell_su_adb_only are not needed here: allow_shell=1
-     * at load plus GRANT_ROOT already give adb shell a uid-0 su.  The
-     * exec'd ksud only inherits cap_bset, so the ksuctl would fail with
-     * EPERM anyway. */
+    /* 1. GRANT_ROOT first — enables su in ksu domain. */
     if (ksu_grant_root() != 0)
         printf("[!] ksu: GRANT_ROOT failed\n");
+
+    /* 2. Run ksud install via su (in ksu domain with full capabilities). */
+    {
+        static const char *const install2[] = {
+            "/data/adb/ksu/bin/su", "-c", "/data/adb/ksud install", NULL
+        };
+        printf("[ksu] stage: su -c '%s install'\n", KSU_KSud);
+        if (run_capture((char *const *)install2, out, sizeof out, 60000) != 0) {
+            printf("[!] ksu: install rc!=0: %s\n", out);
+            fails++;
+        }
+    }
     return fails;
 }
 

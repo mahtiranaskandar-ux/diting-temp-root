@@ -16,12 +16,12 @@ KSU=${KSU_DIR:-$ROOT/ksu}
 ASSETS="$ROOT/app/assets"
 CACHE=${XDG_CACHE_HOME:-$HOME/.cache}/diting-temp-root
 
-KSU_VERSION=3.3.1
-KO_URL="https://github.com/tiann/KernelSU/releases/download/v$KSU_VERSION/lkm-aarch64-android12-5.10_kernelsu.ko"
-APK_URL="https://github.com/tiann/KernelSU/releases/download/v$KSU_VERSION/KernelSU_v3.3.1_32680-release.apk"
-KO_SHA=11373ebe84e2ff1848b0e075f6ad325b96f298f19c45db5c180a48119e476256
-APK_SHA=b4a059ace71de2fa65cc7f12b1c58d55fc23ab25e057ee4230ce779742abe450
-LIBKSUD_SHA=4f7d5fd65631915ea579ff406bd9cbe58217f2c91dac6527f5b2f28ad4508171
+KSU_VERSION=3.4.2
+KO_URL="https://github.com/KernelSU-Next/KernelSU-Next/releases/download/v$KSU_VERSION/aarch64_android12-5.10_kernelsu.ko"
+APK_URL="https://github.com/KernelSU-Next/KernelSU-Next/releases/download/v$KSU_VERSION/KernelSU_Next_v${KSU_VERSION}_33355-release.apk"
+KO_SHA=9978f9f6b791d9cae8ccab204b4084bb5f5cda5e7641c01809429a93f046a970
+APK_SHA=774a5511f7034a4930e881114e202319cbdc34c5aaaa5c7c6b6d2902364e4c58
+LIBKSUD_SHA=7794fb0546955e10b3b61a2771b325d52e47ac1d4702970c9a46e3b1667db042
 
 fail() {
     echo "[-] $*" >&2

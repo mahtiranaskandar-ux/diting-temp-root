@@ -225,3 +225,7 @@ up_read 0xffffffc0081e60a4
 up_write 0xffffffc0081e5324
 vmalloc 0xffffffc0084ad55c
 init_cred 0xffffffc00a7c0a60
+ktime_get_with_offset 0xffffffc00826cdcc
+ns_to_timespec64 0xffffffc00825f648
+uts_sem 0xffffffc00a7bfd20
+vfree 0xffffffc0084aec20
