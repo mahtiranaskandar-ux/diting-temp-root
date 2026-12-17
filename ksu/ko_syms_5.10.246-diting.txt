@@ -255,3 +255,5 @@ __tracepoint_sys_exit 0xffffffc00a92dd00
 anon_inode_getfd 0xffffffc0085f75dc
 fsnotify_destroy_group 0xffffffc0085ebd3c
 mutex_trylock 0xffffffc009a06afc
+
+fsnotify_wait_marks_destroyed 0xffffffc0085ef904
