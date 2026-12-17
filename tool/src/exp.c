@@ -1790,12 +1790,9 @@ static pid_t spawn_wait_child(int cpu, int *go_out, int *st_out) {
     if (p == 0) {
         char ch;
         int g2, s2;
-        cpu_set_t set;
         close(go[1]);
         close(st[0]);
-        CPU_ZERO(&set);
-        CPU_SET(cpu, &set);
-        sched_setaffinity(0, sizeof(set), &set);
+        (void)cpu;  /* child inherits parent's cpu_set */
         g2 = fcntl(go[0], F_DUPFD, 20);
         s2 = fcntl(st[1], F_DUPFD, 20);
         if (g2 < 0 || s2 < 0)
@@ -1900,8 +1897,29 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--spread") && i + 2 < argc) {
             spray_n = atol(argv[++i]);
             spread_ms = atol(argv[++i]);
-        } else if (!strcmp(argv[i], "--cpu") && i + 1 < argc)
-            cpu = atoi(argv[++i]);
+        } else if (!strcmp(argv[i], "--cpu") && i + 1 < argc) {
+            char *spec = argv[++i];
+            char cbuf[64];
+            strncpy(cbuf, spec, sizeof(cbuf) - 1);
+            cbuf[sizeof(cbuf) - 1] = 0;
+            cpu = 0;
+            char *tok = strtok(cbuf, ",");
+            while (tok) {
+                char *dash = strchr(tok, '-');
+                if (dash) {
+                    int a = atoi(tok);
+                    int b = atoi(dash + 1);
+                    if (a < 0) a = 0;
+                    if (b > 7) b = 7;
+                    for (int c = a; c <= b; c++) cpu |= (1 << c);
+                } else {
+                    int c = atoi(tok);
+                    if (c >= 0 && c < 8) cpu |= (1 << c);
+                }
+                tok = strtok(NULL, ",");
+            }
+            if (cpu == 0) cpu = 1;
+        }
         else if (!strcmp(argv[i], "--syms") && i + 1 < argc)
             syms = argv[++i];
         else {
@@ -1946,7 +1964,9 @@ int main(int argc, char **argv) {
         cpu_set_t set;
 
         CPU_ZERO(&set);
-        CPU_SET(cpu, &set);
+        for (int c = 0; c < 8; c++) {
+            if (cpu & (1 << c)) CPU_SET(c, &set);
+        }
         if (sched_setaffinity(0, sizeof(set), &set) != 0) {
             perror("sched_setaffinity");
             return 1;
