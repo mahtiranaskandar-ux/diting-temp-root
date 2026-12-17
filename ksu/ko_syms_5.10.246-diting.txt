@@ -250,3 +250,8 @@ sort 0xffffffc0089d465c
 strndup_user 0xffffffc008451b70
 vzalloc 0xffffffc0084acefc
 wake_up_process 0xffffffc00819c08c
+
+__tracepoint_sys_exit 0xffffffc00a92dd00
+anon_inode_getfd 0xffffffc0085f75dc
+fsnotify_destroy_group 0xffffffc0085ebd3c
+mutex_trylock 0xffffffc009a06afc
