@@ -1,0 +1,10 @@
+{
+  "name": "KernelSU",
+  "package_name": "me.weishu.kernelsu",
+  "version": "v3.3.2-9",
+  "hashes": {
+    "base.apk": "5e01d93817a443e5ed93b170ffebc818849dd4294957390fb4a3c20ccbba7fe6",
+    "kernelsu.ko": "e2b1899b32e346d21bcefff2957078ab076dfb4ed0e0d06dbd7490100d0c0bdc",
+    "libksud.so": "5c16f0e9fc636992cbbe680ae71552688c9df32ca1481e5bef87672cbbf9c4cf"
+  }
+}
