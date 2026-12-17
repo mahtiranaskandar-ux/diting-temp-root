@@ -1,4 +1,4 @@
-name: Build Diting Temp Root APK (manager-update)
+name: Build Diting Temp Root APK (manager- update)
 
 on:
   workflow_dispatch:
