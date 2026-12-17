@@ -153,7 +153,7 @@ public class MainActivity extends Activity {
         root.setKeepScreenOn(true);
 
         TextView title = new TextView(this);
-        title.setText("Diting Temp Root");
+        title.setText("Diting/Garnet Root");
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setTextColor(Color.rgb(20, 20, 20));

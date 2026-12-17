@@ -130,7 +130,7 @@ rm -f "$BUILD/res.zip"
     -A "$ROOT/assets" \
     --min-sdk-version 26 \
     --target-sdk-version 34 \
-    --version-code 1 \
+    --version-code 2 \
     --version-name 1.0 \
     "$BUILD/res.zip"
 
