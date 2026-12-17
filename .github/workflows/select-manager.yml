@@ -1,0 +1,46 @@
+name: Select KernelSU Manager (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      manager_name:
+        description: 'Folder name under managers/ (e.g. bakasu)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  select:
+    name: Select manager
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout manager-update
+        uses: actions/checkout@v4
+        with:
+          ref: manager-update
+
+      - name: Select manager
+        env:
+          MANAGER_NAME: ${{ inputs.manager_name }}
+        run: |
+          python3 scripts/select-manager.py
+
+      - name: Show diff
+        run: |
+          cat managers/active.txt
+          git diff --stat || true
+
+      - name: Commit & push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add managers/active.txt
+          if git diff --cached --quiet; then
+            echo "No changes"
+            exit 0
+          fi
+          git commit -m "chore(managers): select ${{ inputs.manager_name }}"
+          git push origin manager-update
