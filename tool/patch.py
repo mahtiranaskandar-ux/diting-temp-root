@@ -1220,6 +1220,41 @@ def main():
         die("dedup block not found")
     text = text.replace(_dedup_old, _dedup_new)
 
+    # Read trace_avc_ptr from all CPUs (--cpu 0-7)
+    _avc_old = (
+        "            if (tb) {\n"
+        "                long tn = trace_read_cpu(cpu, tb, TRACE_BUF_BYTES);\n"
+        "\n"
+        "                /* Without a successful open the write never reaches\n"
+        "                 * sel_write_enforce, so any avc allocation in the\n"
+        "                 * window belongs to another check and must not be\n"
+        "                 * patched. */\n"
+        "                if (open_ok && tn > 0)\n"
+        "                    node = trace_avc_ptr(tb, (size_t)tn, (int)getpid());\n"
+        "                free(tb);\n"
+        "            }"
+    )
+
+    _avc_new = (
+        "            if (tb) {\n"
+        "                /* Read trace_pipe_raw from all CPUs: avc_node may be\n"
+        "                 * allocated on any CPU (--cpu 0-7). */\n"
+        "                for (int _rc = 0; _rc < 8 && !node; _rc++) {\n"
+        "                    long tn = trace_read_cpu(_rc, tb, TRACE_BUF_BYTES);\n"
+        "                    if (open_ok && tn > 0) {\n"
+        "                        unsigned long long _n =\n"
+        "                            trace_avc_ptr(tb, (size_t)tn, (int)getpid());\n"
+        "                        if (_n) node = _n;\n"
+        "                    }\n"
+        "                }\n"
+        "                free(tb);\n"
+        "            }"
+    )
+
+    if text.count(_avc_old) != 1:
+        die("avc trace block not found")
+    text = text.replace(_avc_old, _avc_new)
+
     # Main dispatch: rootserver + leak + trace subcommands.
     anchor = "    if (argc > 1 && !strcmp(argv[1], \"wait\"))\n        return wait_child_main();\n"
     if text.count(anchor) != 1:
