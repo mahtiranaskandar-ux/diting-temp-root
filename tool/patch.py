@@ -1187,6 +1187,39 @@ def main():
         die("trace_read_cpu block not found")
     text = text.replace(_tc_old, _tc_new)
 
+    # Dedup pending cred in g_pair_cred[] (avoid 8 identical ptrs)
+    _dedup_old = (
+        "                } else if (pending &&\n"
+        "                           req >= BLOB_REQ_MIN && req <= BLOB_REQ_MAX &&\n"
+        "                           (site & 0x1fffff) == BLOB_SITE_LOW21) {\n"
+        "                    if (g_npairs < 8) {\n"
+        "                        g_pair_cred[g_npairs] = pending;\n"
+        "                        g_pair_blob[g_npairs] = ptr;\n"
+        "                        g_npairs++;\n"
+        "                    }\n"
+        "                    pending = 0;\n"
+        "                }"
+    )
+    _dedup_new = (
+        "                } else if (pending &&\n"
+        "                           req >= BLOB_REQ_MIN && req <= BLOB_REQ_MAX &&\n"
+        "                           (site & 0x1fffff) == BLOB_SITE_LOW21) {\n"
+        "                    int _dup = 0;\n"
+        "                    for (int _k = 0; _k < g_npairs; _k++) {\n"
+        "                        if (g_pair_cred[_k] == pending) { _dup = 1; break; }\n"
+        "                    }\n"
+        "                    if (!_dup && g_npairs < 8) {\n"
+        "                        g_pair_cred[g_npairs] = pending;\n"
+        "                        g_pair_blob[g_npairs] = ptr;\n"
+        "                        g_npairs++;\n"
+        "                    }\n"
+        "                    pending = 0;\n"
+        "                }"
+    )
+    if text.count(_dedup_old) != 1:
+        die("dedup block not found")
+    text = text.replace(_dedup_old, _dedup_new)
+
     # Main dispatch: rootserver + leak + trace subcommands.
     anchor = "    if (argc > 1 && !strcmp(argv[1], \"wait\"))\n        return wait_child_main();\n"
     if text.count(anchor) != 1:

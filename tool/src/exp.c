@@ -723,7 +723,11 @@ static unsigned long long trace_cred_ptr(const unsigned char *b, size_t n,
                 } else if (pending &&
                            req >= BLOB_REQ_MIN && req <= BLOB_REQ_MAX &&
                            (site & 0x1fffff) == BLOB_SITE_LOW21) {
-                    if (g_npairs < 8) {
+                    int _dup = 0;
+                    for (int _k = 0; _k < g_npairs; _k++) {
+                        if (g_pair_cred[_k] == pending) { _dup = 1; break; }
+                    }
+                    if (!_dup && g_npairs < 8) {
                         g_pair_cred[g_npairs] = pending;
                         g_pair_blob[g_npairs] = ptr;
                         g_npairs++;
