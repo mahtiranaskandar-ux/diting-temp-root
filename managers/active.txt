@@ -1,1 +1,1 @@
-KernelSU
+kernelsu-next
