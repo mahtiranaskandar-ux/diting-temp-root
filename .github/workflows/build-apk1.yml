@@ -1,10 +1,10 @@
-name: Build Diting Temp Root APK (manager- update)
+name: Build Diting Temp Root APK (manager-update)
 
 on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-apk:
@@ -80,7 +80,8 @@ jobs:
           ls -la app/assets/
           sha256sum app/assets/ksu-a12.ko app/assets/libksud.so app/assets/ko-syms-5.10.246-diting.txt
 
-      - name: Check ko-syms completeness (report only)
+      - name: Check and auto-add missing ko-syms
+        id: ko_syms
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -88,7 +89,7 @@ jobs:
           from pathlib import Path
 
           lkm = Path("app/assets/ksu-a12.ko")
-          syms_path = Path("app/assets/ko-syms-5.10.246-diting.txt")
+          syms_path = Path("ksu/ko_syms_5.10.246-diting.txt")
           kallsyms_path = Path("port/garnet-5.10.246.kallsyms.txt")
 
           out = subprocess.check_output(["readelf", "-sW", str(lkm)], text=True)
@@ -109,32 +110,36 @@ jobs:
           print(f"[*] Present in ko-syms: {len(existing)}")
           print(f"[*] Missing from ko-syms: {len(missing)}")
 
+          added_count = 0
           if missing:
               kall = {}
               for line in kallsyms_path.read_text().splitlines():
                   parts = line.split()
                   if len(parts) >= 3:
                       kall[parts[2]] = parts[0]
-              resolved = []
+              added = []
               unresolved = []
               for s in missing:
                   if s in kall:
-                      resolved.append(f"{s} 0x{kall[s]}")
-                      print(f"  + {s} 0x{kall[s]} (available)")
+                      added.append(f"{s} 0x{kall[s]}")
+                      print(f"  + {s} 0x{kall[s]}")
                   else:
                       unresolved.append(s)
-                      print(f"  ! {s} (NOT found)")
-              if resolved:
-                  print("=== Suggested additions ===")
-                  for line in resolved:
-                      print(line)
+                      print(f"  ! {s} (NOT found in kallsyms)")
+              if added:
+                  with open(syms_path, "a") as f:
+                      f.write("\n" + "\n".join(added) + "\n")
+                  added_count = len(added)
+                  print(f"[+] appended {added_count} symbols to ko-syms")
               if unresolved:
-                  print("=== Needs investigation ===")
-                  for s in unresolved:
-                      print(f"  {s}")
-          else:
-              print("[+] ko-syms complete — no missing symbols")
+                  print(f"[!] unresolved: {len(unresolved)} — add manually or fail")
+                  raise SystemExit(1)
+
+          Path("/tmp/ko_syms_added").write_text(str(added_count))
           PY
+          ADDED=$(cat /tmp/ko_syms_added)
+          echo "added=$ADDED" >> $GITHUB_OUTPUT
+          cp -f ksu/ko_syms_5.10.246-diting.txt app/assets/ko-syms-5.10.246-diting.txt
 
       - name: Update SHAs in app/build.sh
         run: |
@@ -146,6 +151,21 @@ jobs:
           sed -i "s|^LIBKSUD_SHA=.*|LIBKSUD_SHA=$LIB_SHA|" app/build.sh
           sed -i "s|^SYMS_SHA=.*|SYMS_SHA=$SYMS_SHA|" app/build.sh
           grep -E '^(KO_SHA|LIBKSUD_SHA|SYMS_SHA)=' app/build.sh
+
+      - name: Commit ko-syms update (if any)
+        if: steps.ko_syms.outputs.added != '0'
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add ksu/ko_syms_5.10.246-diting.txt app/build.sh
+          if git diff --cached --quiet; then
+            echo "no changes"
+            exit 0
+          fi
+          git commit -m "chore(ko-syms): auto-add ${{ steps.ko_syms.outputs.added }} symbols from manager-update build"
+          git pull --rebase origin feat/support-garnet
+          git push origin feat/support-garnet
 
       - name: Build APK
         env:
