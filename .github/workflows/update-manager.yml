@@ -1,11 +1,6 @@
 name: Update KernelSU Manager (manual)
 
 on:
-  push:
-    branches:
-      - feat/support-garnet
-    paths:
-      - '.github/workflows/update-manager.yml'
   workflow_dispatch:
     inputs:
       manager_apk_url:
@@ -35,7 +30,6 @@ permissions:
 
 jobs:
   update:
-    if: github.event_name == 'workflow_dispatch'
     name: Update manager artifacts
     runs-on: ubuntu-24.04
 
