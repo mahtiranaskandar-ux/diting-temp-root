@@ -26,8 +26,8 @@ KSU_KO_DEV=/data/local/tmp/ksu-a12.ko
 KSU_SYMS_DEV=/data/local/tmp/ko-syms-5.10.246-diting.txt
 KSU_LIBKSud_DEV=/data/local/tmp/libksud.so
 KSU_APK_DEV=/data/local/tmp/ksu-manager.apk
-SPRAY_COUNT=${DITING_SPRAY:-8192}
-SPREAD_MS=${DITING_SPREAD_MS:-600}
+SPRAY_COUNT=${DITING_SPRAY:-16384}
+SPREAD_MS=${DITING_SPREAD_MS:-1200}
 TS=$(date +%Y%m%d-%H%M%S)
 
 # Hard safety gate: the selected adb device must report product "diting"
