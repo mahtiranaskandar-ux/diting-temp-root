@@ -483,9 +483,9 @@ static int ksu_install_userspace(void)
     /* 2. Run ksud install via su (in ksu domain with full capabilities). */
     {
         static const char *const install2[] = {
-            "/data/adb/ksu/bin/su", "-c", "/data/adb/ksud install", NULL
+            KSU_KSud, "install", NULL
         };
-        printf("[ksu] stage: su -c '%s install'\n", KSU_KSud);
+        printf("[ksu] stage: %s install\n", KSU_KSud);
         if (run_capture((char *const *)install2, out, sizeof out, 60000) != 0) {
             printf("[!] ksu: install rc!=0: %s\n", out);
             fails++;
