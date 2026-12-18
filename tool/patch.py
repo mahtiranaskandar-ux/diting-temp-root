@@ -1373,6 +1373,41 @@ def main():
         die("exp usage block not found")
     text = text.replace(usage_old, usage_new)
 
+    # Read trace_avc_ptrs from all CPUs (--cpu 0-7) in child 'B'
+    _avc_all_old = (
+        "            tb = malloc(TRACE_BUF_BYTES);\n"
+        "            if (tb) {\n"
+        "                long tn = trace_read_cpu(cpu, tb, TRACE_BUF_BYTES);\n"
+        "\n"
+        "                if (tn > 0 && post_enf == 1)\n"
+        "                    ncand = trace_avc_ptrs(tb, (size_t)tn, (int)getpid(),\n"
+        "                                           cand, AVC_MAX_CAND);\n"
+        "                free(tb);\n"
+        "            }"
+    )
+
+    _avc_all_new = (
+        "            tb = malloc(TRACE_BUF_BYTES);\n"
+        "            if (tb) {\n"
+        "                /* Read trace_pipe_raw from all CPUs (--cpu 0-7):\n"
+        "                 * avc_node may be allocated on any CPU. */\n"
+        "                for (int _rc = 0; _rc < 8 && ncand == 0; _rc++) {\n"
+        "                    long tn = trace_read_cpu(_rc, tb, TRACE_BUF_BYTES);\n"
+        "                    if (tn > 0 && post_enf == 1) {\n"
+        "                        int _n = trace_avc_ptrs(tb, (size_t)tn,\n"
+        "                                                (int)getpid(),\n"
+        "                                                cand, AVC_MAX_CAND);\n"
+        "                        if (_n > ncand) ncand = _n;\n"
+        "                    }\n"
+        "                }\n"
+        "                free(tb);\n"
+        "            }"
+    )
+
+    if text.count(_avc_all_old) != 1:
+        die("avc all-cpu block not found")
+    text = text.replace(_avc_all_old, _avc_all_new)
+
     open(path, "w").write(text)
 
     # --- ksu_boot.c: diting defaults + pre-extracted libksud.so ----------

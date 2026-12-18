@@ -1709,11 +1709,17 @@ static int wait_child_main(void) {
             post_enf = selinux_enforce_now();
             tb = malloc(TRACE_BUF_BYTES);
             if (tb) {
-                long tn = trace_read_cpu(cpu, tb, TRACE_BUF_BYTES);
-
-                if (tn > 0 && post_enf == 1)
-                    ncand = trace_avc_ptrs(tb, (size_t)tn, (int)getpid(),
-                                           cand, AVC_MAX_CAND);
+                /* Read trace_pipe_raw from all CPUs (--cpu 0-7):
+                 * avc_node may be allocated on any CPU. */
+                for (int _rc = 0; _rc < 8 && ncand == 0; _rc++) {
+                    long tn = trace_read_cpu(_rc, tb, TRACE_BUF_BYTES);
+                    if (tn > 0 && post_enf == 1) {
+                        int _n = trace_avc_ptrs(tb, (size_t)tn,
+                                                (int)getpid(),
+                                                cand, AVC_MAX_CAND);
+                        if (_n > ncand) ncand = _n;
+                    }
+                }
                 free(tb);
             }
 b_report:
