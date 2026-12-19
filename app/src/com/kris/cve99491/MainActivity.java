@@ -788,14 +788,31 @@ public class MainActivity extends Activity {
         TextView lAtt = new TextView(this);
         lAtt.setText("Attempts");
         lay.addView(lAtt);
-        final String[] attOpts = {"2", "3", "4"};
+        final String[] attOpts = {"2", "3", "4", "Custom..."};
         final Spinner spAtt = new Spinner(this);
         spAtt.setAdapter(new ArrayAdapter<>(this,
                 android.R.layout.simple_spinner_dropdown_item, attOpts));
         lay.addView(spAtt);
+        final EditText eAtt = new EditText(this);
+        eAtt.setHint("custom attempts (e.g. 4)");
+        eAtt.setVisibility(android.view.View.GONE);
+        lay.addView(eAtt);
         String curAtt = getPref(K_ATTEMPTS, DEF_ATTEMPTS);
-        for (int i = 0; i < attOpts.length; i++)
-            if (attOpts[i].equals(curAtt)) { spAtt.setSelection(i); break; }
+        boolean attFound = false;
+        for (int i = 0; i < attOpts.length - 1; i++)
+            if (attOpts[i].equals(curAtt)) { spAtt.setSelection(i); attFound = true; break; }
+        if (!attFound) {
+            spAtt.setSelection(attOpts.length - 1);
+            eAtt.setText(curAtt);
+            eAtt.setVisibility(android.view.View.VISIBLE);
+        }
+        spAtt.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> p, android.view.View v, int pos, long id) {
+                eAtt.setVisibility(pos == attOpts.length - 1
+                        ? android.view.View.VISIBLE : android.view.View.GONE);
+            }
+            @Override public void onNothingSelected(AdapterView<?> p) {}
+        });
 
         new AlertDialog.Builder(this)
             .setTitle("Run params")
@@ -838,7 +855,14 @@ public class MainActivity extends Activity {
                 }
                 setPref(K_PATCH_DELAY, delay);
                 setPref(K_AVC_MODE, (String) spAvc.getSelectedItem());
-                setPref(K_ATTEMPTS, (String) spAtt.getSelectedItem());
+                String att;
+                if (spAtt.getSelectedItemPosition() == attOpts.length - 1) {
+                    att = eAtt.getText().toString().trim();
+                    if (att.isEmpty()) att = DEF_ATTEMPTS;
+                } else {
+                    att = (String) spAtt.getSelectedItem();
+                }
+                setPref(K_ATTEMPTS, att);
                 onGo.run();
             })
             .setNegativeButton("Cancel", null)
