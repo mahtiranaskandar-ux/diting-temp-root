@@ -666,28 +666,44 @@ public class MainActivity extends Activity {
         lay.setOrientation(LinearLayout.VERTICAL);
         lay.setPadding(40, 20, 40, 20);
 
-        final EditText eCpu = new EditText(this);
-        eCpu.setHint("CPU spec (0, 0-3, 0-7)");
-        eCpu.setText(getPref(K_CPU, DEF_CPU));
-        lay.addView(eCpu);
+        final String[] cpuOpts = {"0", "0-7", "4-7", "0-1", "2-3"};
+        final String[] sprayOpts = {
+                "8192 / 600", "12288 / 900", "16384 / 1200"
+        };
 
-        final EditText eSpray = new EditText(this);
-        eSpray.setHint("spray_n (8192, 12288, 16384)");
-        eSpray.setText(getPref(K_SPRAY, DEF_SPRAY));
-        lay.addView(eSpray);
+        TextView lCpu = new TextView(this);
+        lCpu.setText("CPU spec");
+        lay.addView(lCpu);
+        final Spinner spCpu = new Spinner(this);
+        spCpu.setAdapter(new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item, cpuOpts));
+        String curCpu = getPref(K_CPU, DEF_CPU);
+        for (int i = 0; i < cpuOpts.length; i++)
+            if (cpuOpts[i].equals(curCpu)) spCpu.setSelection(i);
+        lay.addView(spCpu);
 
-        final EditText eSpread = new EditText(this);
-        eSpread.setHint("spread_ms (600, 900, 1200)");
-        eSpread.setText(getPref(K_SPREAD, DEF_SPREAD));
-        lay.addView(eSpread);
+        TextView lSpray = new TextView(this);
+        lSpray.setText("Spray / Spread");
+        lay.addView(lSpray);
+        final Spinner spSpray = new Spinner(this);
+        spSpray.setAdapter(new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item, sprayOpts));
+        String curSpray = getPref(K_SPRAY, DEF_SPRAY);
+        String curSpread = getPref(K_SPREAD, DEF_SPREAD);
+        String curPair = curSpray + " / " + curSpread;
+        for (int i = 0; i < sprayOpts.length; i++)
+            if (sprayOpts[i].equals(curPair)) spSpray.setSelection(i);
+        lay.addView(spSpray);
 
         new AlertDialog.Builder(this)
             .setTitle("Run params")
             .setView(lay)
             .setPositiveButton("Run", (d, w) -> {
-                setPref(K_CPU, eCpu.getText().toString().trim());
-                setPref(K_SPRAY, eSpray.getText().toString().trim());
-                setPref(K_SPREAD, eSpread.getText().toString().trim());
+                setPref(K_CPU, (String) spCpu.getSelectedItem());
+                String pair = (String) spSpray.getSelectedItem();
+                String[] parts = pair.split(" / ");
+                setPref(K_SPRAY, parts[0]);
+                setPref(K_SPREAD, parts[1]);
                 onGo.run();
             })
             .setNegativeButton("Cancel", null)
