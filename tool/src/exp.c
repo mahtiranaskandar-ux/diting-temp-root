@@ -2387,7 +2387,7 @@ int main(int argc, char **argv) {
                 printf("---- %s ----\n%s\n---------------------\n",
                        paths[k], pb);
             }
-            unlink(paths[k]);
+            /* Keep proof files for the app to read after exit. */
         }
         unlink("/data/local/tmp/go.flag");
     }

@@ -1494,6 +1494,16 @@ def main():
         die("timing3 (R) block not found")
     text = text.replace(_t3_old, _t3_new)
 
+    # Keep proof files for the app to read after exit.
+    _keep_old = """            unlink(paths[k]);
+        }
+        unlink("/data/local/tmp/go.flag");"""
+    _keep_new = """            /* Keep proof files for the app to read after exit. */
+        }
+        unlink("/data/local/tmp/go.flag");"""
+    if text.count(_keep_old) == 1:
+        text = text.replace(_keep_old, _keep_new)
+
     open(path, "w").write(text)
 
     # --- ksu_boot.c: diting defaults + pre-extracted libksud.so ----------
