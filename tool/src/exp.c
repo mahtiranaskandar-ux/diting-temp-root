@@ -1713,11 +1713,11 @@ static int wait_child_main(void) {
             trace_reset();
             usleep(10000);
             trace_wr(TR_PATH "/tracing_on", "1");
-            usleep(10000);
+            usleep(1000);
             (void)!write(efd, "0", 1);
             close(efd);
             efd = -1;
-            usleep(30000);
+            usleep(5000);
             trace_wr(TR_PATH "/tracing_on", "0");
             usleep(5000);
             post_enf = selinux_enforce_now();

@@ -1440,11 +1440,11 @@ def main():
         "            trace_reset();\n"
         "            usleep(10000);\n"
         "            trace_wr(TR_PATH \"/tracing_on\", \"1\");\n"
-        "            usleep(10000);\n"
+        "            usleep(1000);\n"
         "            (void)!write(efd, \"0\", 1);\n"
         "            close(efd);\n"
         "            efd = -1;\n"
-        "            usleep(30000);\n"
+        "            usleep(5000);\n"
         "            trace_wr(TR_PATH \"/tracing_on\", \"0\");\n"
         "            usleep(5000);"
     )
