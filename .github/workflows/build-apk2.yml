@@ -1,0 +1,214 @@
+name: Build Diting Temp Root APK (manager-update)1
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    name: Build APK (active manager)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (feat/support-garnet)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
+
+      - name: Checkout (manager-update)
+        uses: actions/checkout@v4
+        with:
+          ref: manager-update
+          path: manager-update
+
+      - name: Read active manager
+        id: active
+        run: |
+          set -euo pipefail
+          M=$(cat manager-update/managers/active.txt | tr -d '\n\r ')
+          echo "manager=$M" >> $GITHUB_OUTPUT
+          echo "active manager: $M"
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: 21
+          distribution: zulu
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+
+      - name: Cache Android SDK components
+        id: cache-android
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.ANDROID_HOME }}/build-tools/34.0.0
+            ${{ env.ANDROID_HOME }}/platforms/android-34
+            ${{ env.ANDROID_HOME }}/ndk/29.0.14206865
+          key: android-sdk-34-ndk29-linux
+
+      - name: Install Android SDK components
+        if: steps.cache-android.outputs.cache-hit != 'true'
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager --install "build-tools;34.0.0" "platforms;android-34" "ndk;29.0.14206865"
+
+      - name: Build exp + exp-ksu
+        env:
+          ANDROID_NDK: ${{ env.ANDROID_HOME }}/ndk/29.0.14206865
+        run: |
+          set -euo pipefail
+          sh tool/build.sh
+          ls -la tool/build/
+
+      - name: Copy assets from manager-update + tool
+        run: |
+          set -euo pipefail
+          M="${{ steps.active.outputs.manager }}"
+          mkdir -p app/assets
+          cp -f "manager-update/managers/$M/kernelsu.ko" app/assets/ksu-a12.ko
+          cp -f "manager-update/managers/$M/libksud.so" app/assets/libksud.so
+          # Extract package_name from base.apk (aapt2) and patch manifest.json
+          AAPT2=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name aapt2 2>/dev/null | head -1)
+          if [ -n "$AAPT2" ] && [ -f "manager-update/managers/$M/base.apk" ]; then
+            PKG=$("$AAPT2" dump badging "manager-update/managers/$M/base.apk" 2>/dev/null | grep '^package:' | sed -E "s/.*name='([^']+)'.*/\1/")
+            echo "package_name from APK: $PKG"
+            PKG="$PKG" M="$M" python3 -c '
+import json, os
+from pathlib import Path
+pkg, m = os.environ["PKG"], os.environ["M"]
+mf = Path(f"manager-update/managers/{m}/manifest.json")
+d = json.loads(mf.read_text())
+d["package_name"] = pkg
+Path("app/assets/manifest.json").write_text(json.dumps(d, indent=2) + "\n")
+print(f"[+] manifest package_name={pkg}")
+'
+          else
+            cp -f "manager-update/managers/$M/manifest.json" app/assets/manifest.json
+            echo "[!] aapt2/base.apk missing; using manifest.json as-is"
+          fi
+          cp -f tool/build/exp app/assets/exp
+          cp -f tool/build/exp-ksu app/assets/exp-ksu
+          cp -f ksu/ko_syms_5.10.246-diting.txt app/assets/ko-syms-5.10.246-diting.txt
+          chmod 755 app/assets/exp app/assets/exp-ksu app/assets/libksud.so
+          ls -la app/assets/
+          sha256sum app/assets/ksu-a12.ko app/assets/libksud.so app/assets/ko-syms-5.10.246-diting.txt
+
+      - name: Check and auto-add missing ko-syms
+        id: ko_syms
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import subprocess
+          from pathlib import Path
+
+          lkm = Path("app/assets/ksu-a12.ko")
+          syms_path = Path("ksu/ko_syms_5.10.246-diting.txt")
+          kallsyms_path = Path("port/garnet-5.10.246.kallsyms.txt")
+
+          out = subprocess.check_output(["readelf", "-sW", str(lkm)], text=True)
+          undef = set()
+          for line in out.splitlines():
+              parts = line.split()
+              if len(parts) >= 8 and parts[6] == "UND" and parts[7] != "UND":
+                  undef.add(parts[7])
+
+          existing = set()
+          for line in syms_path.read_text().splitlines():
+              parts = line.split()
+              if len(parts) >= 2:
+                  existing.add(parts[0])
+
+          missing = sorted(undef - existing)
+          print(f"[*] LKM undefined: {len(undef)}")
+          print(f"[*] Present in ko-syms: {len(existing)}")
+          print(f"[*] Missing from ko-syms: {len(missing)}")
+
+          added_count = 0
+          if missing:
+              kall = {}
+              for line in kallsyms_path.read_text().splitlines():
+                  parts = line.split()
+                  if len(parts) >= 3:
+                      kall[parts[2]] = parts[0]
+              added = []
+              unresolved = []
+              for s in missing:
+                  if s in kall:
+                      added.append(f"{s} 0x{kall[s]}")
+                      print(f"  + {s} 0x{kall[s]}")
+                  else:
+                      unresolved.append(s)
+                      print(f"  ! {s} (NOT found in kallsyms)")
+              if added:
+                  with open(syms_path, "a") as f:
+                      f.write("\n" + "\n".join(added) + "\n")
+                  added_count = len(added)
+                  print(f"[+] appended {added_count} symbols to ko-syms")
+              if unresolved:
+                  print(f"[!] unresolved: {len(unresolved)} — add manually or fail")
+                  raise SystemExit(1)
+
+          Path("/tmp/ko_syms_added").write_text(str(added_count))
+          PY
+          ADDED=$(cat /tmp/ko_syms_added)
+          echo "added=$ADDED" >> $GITHUB_OUTPUT
+          cp -f ksu/ko_syms_5.10.246-diting.txt app/assets/ko-syms-5.10.246-diting.txt
+
+      - name: Update SHAs in app/build.sh
+        run: |
+          set -euo pipefail
+          KO_SHA=$(sha256sum app/assets/ksu-a12.ko | cut -d' ' -f1)
+          LIB_SHA=$(sha256sum app/assets/libksud.so | cut -d' ' -f1)
+          SYMS_SHA=$(sha256sum app/assets/ko-syms-5.10.246-diting.txt | cut -d' ' -f1)
+          sed -i "s|^KO_SHA=.*|KO_SHA=$KO_SHA|" app/build.sh
+          sed -i "s|^LIBKSUD_SHA=.*|LIBKSUD_SHA=$LIB_SHA|" app/build.sh
+          sed -i "s|^SYMS_SHA=.*|SYMS_SHA=$SYMS_SHA|" app/build.sh
+          grep -E '^(KO_SHA|LIBKSUD_SHA|SYMS_SHA)=' app/build.sh
+
+      - name: Commit ko-syms update (if any)
+        if: steps.ko_syms.outputs.added != '0'
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add ksu/ko_syms_5.10.246-diting.txt app/build.sh
+          if git diff --cached --quiet; then
+            echo "no changes"
+            exit 0
+          fi
+          git commit -m "chore(ko-syms): auto-add ${{ steps.ko_syms.outputs.added }} symbols from manager-update build"
+          git pull --rebase origin feat/support-garnet
+          git push origin ${{ github.ref_name }}
+
+      - name: Build APK
+        env:
+          ANDROID_SDK: ${{ env.ANDROID_HOME }}
+          ANDROID_NDK: ${{ env.ANDROID_HOME }}/ndk/29.0.14206865
+        run: |
+          set -euo pipefail
+          cd app
+          sh build.sh
+          cd ..
+          M="${{ steps.active.outputs.manager }}"
+          mv app/DitingTempRoot.apk "DitingTempRoot-$M.apk"
+
+      - name: Verify APK
+        run: |
+          set -euo pipefail
+          M="${{ steps.active.outputs.manager }}"
+          ls -la "DitingTempRoot-$M.apk"
+          sha256sum "DitingTempRoot-$M.apk"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: DitingTempRoot-${{ steps.active.outputs.manager }}
+          path: DitingTempRoot-${{ steps.active.outputs.manager }}.apk
+          archive: false
+          retention-days: 30
