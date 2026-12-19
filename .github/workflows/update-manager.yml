@@ -42,8 +42,8 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add managers/active.txt
-          git add managers/*/manifest.json 2>/dev/null || true
+          git add managers/
+          git add scripts/ || true
           if git diff --cached --quiet; then
             echo "No changes"
             exit 0
