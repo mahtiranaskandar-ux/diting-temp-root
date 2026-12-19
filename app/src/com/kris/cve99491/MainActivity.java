@@ -38,6 +38,8 @@ import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import android.widget.Spinner;
+import android.widget.ArrayAdapter;
 import rikka.shizuku.Shizuku;
 
 /**
