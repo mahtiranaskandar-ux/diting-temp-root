@@ -15,6 +15,7 @@ import android.text.InputType;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.widget.AdapterView;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.Button;
@@ -666,44 +667,103 @@ public class MainActivity extends Activity {
         lay.setOrientation(LinearLayout.VERTICAL);
         lay.setPadding(40, 20, 40, 20);
 
-        final String[] cpuOpts = {"0", "0-7", "4-7", "0-1", "2-3"};
+        final String[] cpuOpts = {"0", "0-7", "4-7", "0-1", "2-3", "Custom..."};
         final String[] sprayOpts = {
-                "8192 / 600", "12288 / 900", "16384 / 1200"
+                "8192 / 600", "12288 / 900", "16384 / 1200", "Custom..."
         };
 
+        // --- CPU ---
         TextView lCpu = new TextView(this);
         lCpu.setText("CPU spec");
         lay.addView(lCpu);
         final Spinner spCpu = new Spinner(this);
         spCpu.setAdapter(new ArrayAdapter<>(this,
                 android.R.layout.simple_spinner_dropdown_item, cpuOpts));
-        String curCpu = getPref(K_CPU, DEF_CPU);
-        for (int i = 0; i < cpuOpts.length; i++)
-            if (cpuOpts[i].equals(curCpu)) spCpu.setSelection(i);
         lay.addView(spCpu);
+        final EditText eCpu = new EditText(this);
+        eCpu.setHint("custom CPU (e.g. 0,2 or 0-7)");
+        eCpu.setVisibility(android.view.View.GONE);
+        lay.addView(eCpu);
 
+        String curCpu = getPref(K_CPU, DEF_CPU);
+        boolean cpuFound = false;
+        for (int i = 0; i < cpuOpts.length - 1; i++)
+            if (cpuOpts[i].equals(curCpu)) { spCpu.setSelection(i); cpuFound = true; break; }
+        if (!cpuFound) {
+            spCpu.setSelection(cpuOpts.length - 1);
+            eCpu.setText(curCpu);
+            eCpu.setVisibility(android.view.View.VISIBLE);
+        }
+        spCpu.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> p, android.view.View v, int pos, long id) {
+                eCpu.setVisibility(pos == cpuOpts.length - 1
+                        ? android.view.View.VISIBLE : android.view.View.GONE);
+            }
+            @Override public void onNothingSelected(AdapterView<?> p) {}
+        });
+
+        // --- Spray / Spread ---
         TextView lSpray = new TextView(this);
         lSpray.setText("Spray / Spread");
         lay.addView(lSpray);
         final Spinner spSpray = new Spinner(this);
         spSpray.setAdapter(new ArrayAdapter<>(this,
                 android.R.layout.simple_spinner_dropdown_item, sprayOpts));
-        String curSpray = getPref(K_SPRAY, DEF_SPRAY);
-        String curSpread = getPref(K_SPREAD, DEF_SPREAD);
-        String curPair = curSpray + " / " + curSpread;
-        for (int i = 0; i < sprayOpts.length; i++)
-            if (sprayOpts[i].equals(curPair)) spSpray.setSelection(i);
         lay.addView(spSpray);
+        final EditText eSpray = new EditText(this);
+        eSpray.setHint("custom spray / spread (e.g. 4096 / 300)");
+        eSpray.setVisibility(android.view.View.GONE);
+        lay.addView(eSpray);
+
+        String curPair = getPref(K_SPRAY, DEF_SPRAY) + " / " + getPref(K_SPREAD, DEF_SPREAD);
+        boolean sprayFound = false;
+        for (int i = 0; i < sprayOpts.length - 1; i++)
+            if (sprayOpts[i].equals(curPair)) { spSpray.setSelection(i); sprayFound = true; break; }
+        if (!sprayFound) {
+            spSpray.setSelection(sprayOpts.length - 1);
+            eSpray.setText(curPair);
+            eSpray.setVisibility(android.view.View.VISIBLE);
+        }
+        spSpray.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> p, android.view.View v, int pos, long id) {
+                eSpray.setVisibility(pos == sprayOpts.length - 1
+                        ? android.view.View.VISIBLE : android.view.View.GONE);
+            }
+            @Override public void onNothingSelected(AdapterView<?> p) {}
+        });
 
         new AlertDialog.Builder(this)
             .setTitle("Run params")
             .setView(lay)
             .setPositiveButton("Run", (d, w) -> {
-                setPref(K_CPU, (String) spCpu.getSelectedItem());
-                String pair = (String) spSpray.getSelectedItem();
-                String[] parts = pair.split(" / ");
-                setPref(K_SPRAY, parts[0]);
-                setPref(K_SPREAD, parts[1]);
+                String cpu;
+                if (spCpu.getSelectedItemPosition() == cpuOpts.length - 1) {
+                    cpu = eCpu.getText().toString().trim();
+                    if (cpu.isEmpty()) cpu = DEF_CPU;
+                } else {
+                    cpu = (String) spCpu.getSelectedItem();
+                }
+                setPref(K_CPU, cpu);
+
+                String spray, spread;
+                if (spSpray.getSelectedItemPosition() == sprayOpts.length - 1) {
+                    String custom = eSpray.getText().toString().trim();
+                    String[] parts = custom.split("/");
+                    if (parts.length == 2) {
+                        spray = parts[0].trim();
+                        spread = parts[1].trim();
+                    } else {
+                        spray = DEF_SPRAY;
+                        spread = DEF_SPREAD;
+                    }
+                } else {
+                    String pair = (String) spSpray.getSelectedItem();
+                    String[] parts = pair.split(" / ");
+                    spray = parts[0];
+                    spread = parts[1];
+                }
+                setPref(K_SPRAY, spray);
+                setPref(K_SPREAD, spread);
                 onGo.run();
             })
             .setNegativeButton("Cancel", null)
