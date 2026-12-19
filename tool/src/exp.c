@@ -1723,20 +1723,11 @@ static int wait_child_main(void) {
             post_enf = selinux_enforce_now();
             tb = malloc(TRACE_BUF_BYTES);
             if (tb) {
-                /* The child is pinned to `cpu` for the whole window, so
-                 * the security:setenforce avc_node allocation lands in
-                 * that CPU's per-CPU ring buffer.  Read only that buffer
-                 * to keep the candidates in true allocation order. */
                 long tn = trace_read_cpu(cpu, tb, TRACE_BUF_BYTES);
 
-                if (tn > 0 && post_enf == 1) {
-                    int _n = trace_avc_ptrs(tb, (size_t)tn,
-                                            (int)getpid(),
-                                            cand, AVC_MAX_CAND);
-
-                    if (_n > 0)
-                        ncand = _n;
-                }
+                if (tn > 0 && post_enf == 1)
+                    ncand = trace_avc_ptrs(tb, (size_t)tn, (int)getpid(),
+                                           cand, AVC_MAX_CAND);
                 free(tb);
             }
 b_report:

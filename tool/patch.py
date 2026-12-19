@@ -1567,6 +1567,66 @@ def main():
     if k.count(inst_old) != 1:
         die("ksu_boot install block not found")
     k = k.replace(inst_old, inst_new)
+
+    # Dynamic manager package lookup: read /data/local/tmp/ksu-pkg.txt,
+    # add KernelSU Next to the fallback list, and skip NULL entries.
+    fma_old = """static int find_manager_apk(char *out, size_t cap)
+{
+    static const char *const pkgs[] = {
+        "me.weishu.kernelsu", "com.derq31.kernelsu",
+        "com.king.kernelsu",
+    };
+    DIR *app = opendir("/data/app");
+    struct dirent *e;"""
+    fma_new = """static int read_manager_pkg(char *out, size_t cap)
+{
+    FILE *f = fopen("/data/local/tmp/ksu-pkg.txt", "r");
+    if (!f) return -1;
+    if (!fgets(out, (int)cap, f)) { fclose(f); return -1; }
+    fclose(f);
+    size_t n = strlen(out);
+    while (n > 0 && (out[n-1] == '\\n' || out[n-1] == '\\r' || out[n-1] == ' '))
+        out[--n] = 0;
+    return n > 0 ? 0 : -1;
+}
+
+static int find_manager_apk(char *out, size_t cap)
+{
+    char dyn[128] = "";
+    const char *pkgs[6];
+    size_t npkgs = 0;
+    DIR *app;
+    struct dirent *e;
+
+    if (read_manager_pkg(dyn, sizeof dyn) == 0 && dyn[0])
+        pkgs[npkgs++] = dyn;
+    pkgs[npkgs++] = "com.rifsxd.ksunext";
+    pkgs[npkgs++] = "me.weishu.kernelsu";
+    pkgs[npkgs++] = "com.derq31.kernelsu";
+    pkgs[npkgs++] = "com.king.kernelsu";
+    pkgs[npkgs] = NULL;
+    app = opendir("/data/app");"""
+    if k.count(fma_old) != 1:
+        die("ksu_boot find_manager_apk block not found")
+    k = k.replace(fma_old, fma_new)
+
+    fml_old = """            for (size_t i = 0; i < sizeof(pkgs) / sizeof(pkgs[0]); i++) {
+                size_t n = strlen(pkgs[i]);
+                char apk[600];
+
+                if (strncmp(c->d_name, pkgs[i], n) != 0 ||"""
+    fml_new = """            for (size_t i = 0; i < sizeof(pkgs) / sizeof(pkgs[0]); i++) {
+                size_t n;
+                char apk[600];
+
+                if (!pkgs[i])
+                    continue;
+                n = strlen(pkgs[i]);
+                if (strncmp(c->d_name, pkgs[i], n) != 0 ||"""
+    if k.count(fml_old) != 1:
+        die("ksu_boot pkgs loop not found")
+    k = k.replace(fml_old, fml_new)
+
     open(kp, "w").write(k)
 
     # vuln_precheck: add the diting release.
