@@ -26,4 +26,3 @@ toolchain/
 __pycache__/
 *.pyc
 .manager-inspect/
-.manager-inspect/
