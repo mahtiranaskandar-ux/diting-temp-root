@@ -78,10 +78,17 @@ jobs:
           if [ -n "$AAPT2" ] && [ -f "manager-update/managers/$M/base.apk" ]; then
             PKG=$("$AAPT2" dump packagename "manager-update/managers/$M/base.apk" 2>/dev/null | tr -d '\r\n')
             echo "package_name from APK: $PKG"
+            if [ -z "$PKG" ]; then
+              echo "[-] package_name is empty from aapt2"
+              exit 1
+            fi
+            if ! printf '%s' "$PKG" | grep -Eq '^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$'; then
+              echo "[-] invalid package_name: $PKG"
+              exit 1
+            fi
             cp -f "manager-update/managers/$M/manifest.json" app/assets/manifest.json
             python3 -c "import json; p='app/assets/manifest.json'; d=json.load(open(p)); d['package_name']='$PKG'; json.dump(d, open(p,'w'), indent=2)"
             echo "[+] manifest package_name=$PKG"
-            # Inject manager package into AndroidManifest <queries>
             sed -i "s|<!-- MANAGER_PKG_PLACEHOLDER -->|<package android:name=\"$PKG\" />|" app/AndroidManifest.xml
             echo "[+] AndroidManifest queries += $PKG"
           else
@@ -94,6 +101,39 @@ jobs:
           chmod 755 app/assets/exp app/assets/exp-ksu app/assets/libksud.so
           ls -la app/assets/
           sha256sum app/assets/ksu-a12.ko app/assets/libksud.so app/assets/ko-syms-5.10.246-diting.txt
+
+      - name: Verify package_name and manifest injection
+        run: |
+          set -euo pipefail
+          M="${{ steps.active.outputs.manager }}"
+          AAPT2=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name aapt2 2>/dev/null | head -1)
+          if [ -z "$AAPT2" ]; then
+            echo "[-] aapt2 not found"
+            exit 1
+          fi
+
+          PKG_APK=$("$AAPT2" dump packagename "manager-update/managers/$M/base.apk" 2>/dev/null | tr -d '\r\n')
+          PKG_MF=$(python3 -c "import json; print(json.load(open('app/assets/manifest.json')).get('package_name',''))")
+          echo "APK package  = $PKG_APK"
+          echo "manifest pkg = $PKG_MF"
+
+          if [ -z "$PKG_APK" ]; then
+            echo "[-] empty package name from APK"
+            exit 1
+          fi
+          if ! printf '%s' "$PKG_APK" | grep -Eq '^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$'; then
+            echo "[-] invalid package name: $PKG_APK"
+            exit 1
+          fi
+          if [ "$PKG_APK" != "$PKG_MF" ]; then
+            echo "[-] mismatch: APK=$PKG_APK manifest=$PKG_MF"
+            exit 1
+          fi
+          if ! grep -q "<package android:name=\"$PKG_APK\"" app/AndroidManifest.xml; then
+            echo "[-] AndroidManifest.xml missing <package android:name=\"$PKG_APK\">"
+            exit 1
+          fi
+          echo "[+] package_name verified: $PKG_APK"
 
       - name: Check and auto-add missing ko-syms
         id: ko_syms
