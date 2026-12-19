@@ -25,3 +25,5 @@ toolchain/
 # python bytecode
 __pycache__/
 *.pyc
+.manager-inspect/
+.manager-inspect/
