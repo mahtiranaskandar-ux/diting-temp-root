@@ -98,6 +98,8 @@ public class MainActivity extends Activity {
     private static final String K_CPU = "cpu_spec";
     private static final String K_SPRAY = "spray_n";
     private static final String K_SPREAD = "spread_ms";
+    private static final String K_PATCH_DELAY = "patch_delay";
+    private static final String DEF_PATCH_DELAY = "30";
     private static final String DEF_CPU = "0-7";
     private static final String DEF_SPRAY = "16384";
     private static final String DEF_SPREAD = "1200";
@@ -734,6 +736,37 @@ public class MainActivity extends Activity {
             @Override public void onNothingSelected(AdapterView<?> p) {}
         });
 
+        // --- Patch delay ---
+        TextView lDelay = new TextView(this);
+        lDelay.setText("Patch delay (ms)");
+        lay.addView(lDelay);
+        final String[] delayOpts = {"10", "20", "30", "50", "100", "Custom..."};
+        final Spinner spDelay = new Spinner(this);
+        spDelay.setAdapter(new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item, delayOpts));
+        lay.addView(spDelay);
+        final EditText eDelay = new EditText(this);
+        eDelay.setHint("custom delay ms (e.g. 30)");
+        eDelay.setVisibility(android.view.View.GONE);
+        lay.addView(eDelay);
+
+        String curDelay = getPref(K_PATCH_DELAY, DEF_PATCH_DELAY);
+        boolean delayFound = false;
+        for (int i = 0; i < delayOpts.length - 1; i++)
+            if (delayOpts[i].equals(curDelay)) { spDelay.setSelection(i); delayFound = true; break; }
+        if (!delayFound) {
+            spDelay.setSelection(delayOpts.length - 1);
+            eDelay.setText(curDelay);
+            eDelay.setVisibility(android.view.View.VISIBLE);
+        }
+        spDelay.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> p, android.view.View v, int pos, long id) {
+                eDelay.setVisibility(pos == delayOpts.length - 1
+                        ? android.view.View.VISIBLE : android.view.View.GONE);
+            }
+            @Override public void onNothingSelected(AdapterView<?> p) {}
+        });
+
         new AlertDialog.Builder(this)
             .setTitle("Run params")
             .setView(lay)
@@ -766,6 +799,14 @@ public class MainActivity extends Activity {
                 }
                 setPref(K_SPRAY, spray);
                 setPref(K_SPREAD, spread);
+                String delay;
+                if (spDelay.getSelectedItemPosition() == delayOpts.length - 1) {
+                    delay = eDelay.getText().toString().trim();
+                    if (delay.isEmpty()) delay = DEF_PATCH_DELAY;
+                } else {
+                    delay = (String) spDelay.getSelectedItem();
+                }
+                setPref(K_PATCH_DELAY, delay);
                 onGo.run();
             })
             .setNegativeButton("Cancel", null)
@@ -840,6 +881,7 @@ public class MainActivity extends Activity {
                     + " --spread " + getPref(K_SPRAY, DEF_SPRAY)
                     + " " + getPref(K_SPREAD, DEF_SPREAD)
                     + " --cpu " + getPref(K_CPU, DEF_CPU)
+                    + " --patch-delay " + getPref(K_PATCH_DELAY, DEF_PATCH_DELAY)
                     + (ksu ? " --syms " + SYMS_DEV : "");
             append("[*] exec: " + cmd);
             append("[!] If the device reboots or this log stops now, the run FAILED.");
