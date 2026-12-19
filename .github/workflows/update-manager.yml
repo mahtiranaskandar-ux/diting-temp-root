@@ -1,72 +1,52 @@
-name: Update KernelSU Manager (manual)
+name: Select KernelSU Manager (manual)
 
 on:
   workflow_dispatch:
     inputs:
-      manager_apk_url:
-        description: 'Manager APK URL'
+      manager_name:
+        description: 'Folder name under managers/ (e.g. BakaSU)'
         required: true
-        type: string
-      manager_apk_sha256:
-        description: 'Manager APK SHA-256'
-        required: true
-        type: string
-      lkm_url:
-        description: 'kernelsu.ko (LKM) URL'
-        required: true
-        type: string
-      lkm_sha256:
-        description: 'kernelsu.ko (LKM) SHA-256'
-        required: true
-        type: string
-      branch:
-        description: 'Branch to commit to'
-        required: true
-        default: 'feat/support-garnet'
         type: string
 
 permissions:
   contents: write
 
 jobs:
-  update:
-    name: Update manager artifacts
+  select:
+    name: Select manager
     runs-on: ubuntu-24.04
 
     steps:
-      - name: Checkout
+      - name: Checkout manager-update
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.branch }}
-          fetch-depth: 0
+          ref: manager-update
 
-      - name: Install tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y binutils curl
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: build-tools;34.0.0
 
-      - name: Run update-manager.py
+      - name: Select manager (extract package from APK)
         env:
-          MANAGER_APK_URL: ${{ inputs.manager_apk_url }}
-          MANAGER_APK_SHA256: ${{ inputs.manager_apk_sha256 }}
-          LKM_URL: ${{ inputs.lkm_url }}
-          LKM_SHA256: ${{ inputs.lkm_sha256 }}
+          MANAGER_NAME: ${{ inputs.manager_name }}
         run: |
-          python3 scripts/update-manager.py
+          python3 scripts/select-manager.py
 
       - name: Show diff
         run: |
+          cat managers/active.txt
           git diff --stat || true
-          git diff -- scripts/fetch-assets.sh app/build.sh ksu/ko_syms_5.10.246-diting.txt | head -80 || true
 
       - name: Commit & push
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add scripts/fetch-assets.sh app/build.sh ksu/ko_syms_5.10.246-diting.txt
+          git add managers/active.txt
+          git add managers/*/manifest.json 2>/dev/null || true
           if git diff --cached --quiet; then
             echo "No changes"
             exit 0
           fi
-          git commit -m "chore(manager): update from ${{ inputs.manager_apk_url }}"
-          git push origin ${{ inputs.branch }}
+          git commit -m "chore(managers): select ${{ inputs.manager_name }} + refresh package_name"
+          git push origin manager-update
