@@ -100,6 +100,10 @@ public class MainActivity extends Activity {
     private static final String K_SPREAD = "spread_ms";
     private static final String K_PATCH_DELAY = "patch_delay";
     private static final String DEF_PATCH_DELAY = "30";
+    private static final String K_AVC_MODE = "avc_mode";
+    private static final String DEF_AVC_MODE = "newest";
+    private static final String K_ATTEMPTS = "attempts";
+    private static final String DEF_ATTEMPTS = "4";
     private static final String DEF_CPU = "0-7";
     private static final String DEF_SPRAY = "16384";
     private static final String DEF_SPREAD = "1200";
@@ -767,6 +771,32 @@ public class MainActivity extends Activity {
             @Override public void onNothingSelected(AdapterView<?> p) {}
         });
 
+        // --- AVC mode ---
+        TextView lAvc = new TextView(this);
+        lAvc.setText("AVC mode");
+        lay.addView(lAvc);
+        final String[] avcOpts = {"newest", "allcand", "percan", "classic"};
+        final Spinner spAvc = new Spinner(this);
+        spAvc.setAdapter(new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item, avcOpts));
+        lay.addView(spAvc);
+        String curAvc = getPref(K_AVC_MODE, DEF_AVC_MODE);
+        for (int i = 0; i < avcOpts.length; i++)
+            if (avcOpts[i].equals(curAvc)) { spAvc.setSelection(i); break; }
+
+        // --- Attempts ---
+        TextView lAtt = new TextView(this);
+        lAtt.setText("Attempts");
+        lay.addView(lAtt);
+        final String[] attOpts = {"2", "3", "4"};
+        final Spinner spAtt = new Spinner(this);
+        spAtt.setAdapter(new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item, attOpts));
+        lay.addView(spAtt);
+        String curAtt = getPref(K_ATTEMPTS, DEF_ATTEMPTS);
+        for (int i = 0; i < attOpts.length; i++)
+            if (attOpts[i].equals(curAtt)) { spAtt.setSelection(i); break; }
+
         new AlertDialog.Builder(this)
             .setTitle("Run params")
             .setView(lay)
@@ -807,6 +837,8 @@ public class MainActivity extends Activity {
                     delay = (String) spDelay.getSelectedItem();
                 }
                 setPref(K_PATCH_DELAY, delay);
+                setPref(K_AVC_MODE, (String) spAvc.getSelectedItem());
+                setPref(K_ATTEMPTS, (String) spAtt.getSelectedItem());
                 onGo.run();
             })
             .setNegativeButton("Cancel", null)
@@ -882,6 +914,8 @@ public class MainActivity extends Activity {
                     + " " + getPref(K_SPREAD, DEF_SPREAD)
                     + " --cpu " + getPref(K_CPU, DEF_CPU)
                     + " --patch-delay " + getPref(K_PATCH_DELAY, DEF_PATCH_DELAY)
+                    + " --avc-mode " + getPref(K_AVC_MODE, DEF_AVC_MODE)
+                    + " --attempts " + getPref(K_ATTEMPTS, DEF_ATTEMPTS)
                     + (ksu ? " --syms " + SYMS_DEV : "");
             append("[*] exec: " + cmd);
             append("[!] If the device reboots or this log stops now, the run FAILED.");
