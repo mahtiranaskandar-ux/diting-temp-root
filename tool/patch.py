@@ -617,6 +617,17 @@ B_BLOCK = r'''        } else if (c == 'B') {
             memset(cand, 0, sizeof(cand));
             if (cpu < 0)
                 cpu = 0;
+            /* Pin this child to the CPU it is running on for the whole
+             * AVC window, so the write(efd) allocation and the trace
+             * read happen on the same per-CPU ring buffer regardless
+             * of the --cpu mask passed by the parent. */
+            {
+                cpu_set_t one;
+
+                CPU_ZERO(&one);
+                CPU_SET(cpu, &one);
+                (void)sched_setaffinity(0, sizeof(one), &one);
+            }
             if (pre_enf == 0) {
                 int rf = open("/sys/fs/selinux/enforce", O_WRONLY);
 
@@ -1388,18 +1399,11 @@ def main():
     _avc_all_new = (
         "            tb = malloc(TRACE_BUF_BYTES);\n"
         "            if (tb) {\n"
-        "                /* Read trace_pipe_raw from all CPUs (--cpu 0-7):\n"
-        "                 * avc_node may be allocated on any CPU. */\n"
-        "                for (int _rc = 0; _rc < 8 && ncand < AVC_MAX_CAND; _rc++) {\n"
-        "                    long tn = trace_read_cpu(_rc, tb, TRACE_BUF_BYTES);\n"
-        "                    if (tn > 0 && post_enf == 1) {\n"
-        "                        int _n = trace_avc_ptrs(tb, (size_t)tn,\n"
-        "                                                (int)getpid(),\n"
-        "                                                cand + ncand,\n"
-        "                                                AVC_MAX_CAND - ncand);\n"
-        "                        if (_n > 0) ncand += _n;\n"
-        "                    }\n"
-        "                }\n"
+        "                long tn = trace_read_cpu(cpu, tb, TRACE_BUF_BYTES);\n"
+        "\n"
+        "                if (tn > 0 && post_enf == 1)\n"
+        "                    ncand = trace_avc_ptrs(tb, (size_t)tn, (int)getpid(),\n"
+        "                                           cand, AVC_MAX_CAND);\n"
         "                free(tb);\n"
         "            }"
     )

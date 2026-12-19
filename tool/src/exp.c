@@ -1677,6 +1677,17 @@ static int wait_child_main(void) {
             memset(cand, 0, sizeof(cand));
             if (cpu < 0)
                 cpu = 0;
+            /* Pin this child to the CPU it is running on for the whole
+             * AVC window, so the write(efd) allocation and the trace
+             * read happen on the same per-CPU ring buffer regardless
+             * of the --cpu mask passed by the parent. */
+            {
+                cpu_set_t one;
+
+                CPU_ZERO(&one);
+                CPU_SET(cpu, &one);
+                (void)sched_setaffinity(0, sizeof(one), &one);
+            }
             if (pre_enf == 0) {
                 int rf = open("/sys/fs/selinux/enforce", O_WRONLY);
 
@@ -1712,17 +1723,19 @@ static int wait_child_main(void) {
             post_enf = selinux_enforce_now();
             tb = malloc(TRACE_BUF_BYTES);
             if (tb) {
-                /* Read trace_pipe_raw from all CPUs (--cpu 0-7):
-                 * avc_node may be allocated on any CPU. */
-                for (int _rc = 0; _rc < 8 && ncand < AVC_MAX_CAND; _rc++) {
-                    long tn = trace_read_cpu(_rc, tb, TRACE_BUF_BYTES);
-                    if (tn > 0 && post_enf == 1) {
-                        int _n = trace_avc_ptrs(tb, (size_t)tn,
-                                                (int)getpid(),
-                                                cand + ncand,
-                                                AVC_MAX_CAND - ncand);
-                        if (_n > 0) ncand += _n;
-                    }
+                /* The child is pinned to `cpu` for the whole window, so
+                 * the security:setenforce avc_node allocation lands in
+                 * that CPU's per-CPU ring buffer.  Read only that buffer
+                 * to keep the candidates in true allocation order. */
+                long tn = trace_read_cpu(cpu, tb, TRACE_BUF_BYTES);
+
+                if (tn > 0 && post_enf == 1) {
+                    int _n = trace_avc_ptrs(tb, (size_t)tn,
+                                            (int)getpid(),
+                                            cand, AVC_MAX_CAND);
+
+                    if (_n > 0)
+                        ncand = _n;
                 }
                 free(tb);
             }
