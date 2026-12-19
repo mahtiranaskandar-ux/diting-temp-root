@@ -73,6 +73,7 @@ jobs:
           mkdir -p app/assets
           cp -f "manager-update/managers/$M/kernelsu.ko" app/assets/ksu-a12.ko
           cp -f "manager-update/managers/$M/libksud.so" app/assets/libksud.so
+          cp -f "manager-update/managers/$M/manifest.json" app/assets/manifest.json
           cp -f tool/build/exp app/assets/exp
           cp -f tool/build/exp-ksu app/assets/exp-ksu
           cp -f ksu/ko_syms_5.10.246-diting.txt app/assets/ko-syms-5.10.246-diting.txt

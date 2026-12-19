@@ -689,6 +689,14 @@ public class MainActivity extends Activity {
                 ShizukuShell.pushAsset(getAssets(), "ksu-a12.ko", KO_DEV, 0644, this::append);
                 ShizukuShell.pushAsset(getAssets(), "ko-syms-5.10.246-diting.txt",
                         SYMS_DEV, 0644, this::append);
+                // اكتب اسم حزمة المدير ليقرأه ksu_boot.c
+                try {
+                    java.io.File pkgFile = new java.io.File("/data/local/tmp/ksu-pkg.txt");
+                    pkgFile.setReadable(true, false);
+                    java.io.FileWriter fw = new java.io.FileWriter(pkgFile);
+                    fw.write(managerPackage());
+                    fw.close();
+                } catch (Throwable ignored) {}
                 ShizukuShell.pushAsset(getAssets(), "libksud.so", LIBKSUD_DEV, 0644,
                         this::append);
             } else {
@@ -758,9 +766,10 @@ public class MainActivity extends Activity {
                 append("[+] SUCCESS: uid 0 proof obtained and SELinux is Enforcing.");
                 append("[*] Root is memory-only and will disappear on reboot.");
                 if (ksu) {
+                    String pkg = managerPackage();
                     append("[*] KernelSU manager package: "
-                            + (managerInstalled() ? "me.weishu.kernelsu installed"
-                            : "me.weishu.kernelsu NOT installed"));
+                            + (managerInstalled() ? pkg + " installed"
+                            : pkg + " NOT installed"));
                 }
                 writeMarker("DONE success " + now());
             } else {
@@ -881,9 +890,43 @@ public class MainActivity extends Activity {
         return root && enforcing && module;
     }
 
+    private String manifestPackageName() {
+        try (java.io.InputStream is = getAssets().open("manifest.json")) {
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[1024];
+            int n;
+            while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
+            String json = bos.toString("UTF-8");
+            int idx = json.indexOf("\"package_name\"");
+            if (idx < 0) return null;
+            int q1 = json.indexOf('"', idx + 14);
+            int q2 = json.indexOf('"', q1 + 1);
+            if (q1 < 0 || q2 < 0) return null;
+            return json.substring(q1 + 1, q2);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private String managerPackage() {
+        String pkg = manifestPackageName();
+        if (pkg != null && !pkg.isEmpty()) return pkg;
+        String[] fallback = {
+            "com.rifsxd.ksunext", "me.weishu.kernelsu",
+            "com.derq31.kernelsu", "com.king.kernelsu"
+        };
+        for (String p : fallback) {
+            try {
+                getPackageManager().getPackageInfo(p, 0);
+                return p;
+            } catch (Throwable ignored) {}
+        }
+        return fallback[0];
+    }
+
     private boolean managerInstalled() {
         try {
-            getPackageManager().getPackageInfo("me.weishu.kernelsu", 0);
+            getPackageManager().getPackageInfo(managerPackage(), 0);
             return true;
         } catch (Throwable t) {
             return false;

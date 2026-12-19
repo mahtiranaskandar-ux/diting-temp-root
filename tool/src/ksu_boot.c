@@ -239,14 +239,34 @@ static int set_ksu_label(const char *path)
 
 /* Fallback when pm is unusable from the current cred: locate the manager
  * APK directly under /data/app. */
+static int read_manager_pkg(char *out, size_t cap)
+{
+    FILE *f = fopen("/data/local/tmp/ksu-pkg.txt", "r");
+    if (!f) return -1;
+    if (!fgets(out, (int)cap, f)) { fclose(f); return -1; }
+    fclose(f);
+    size_t n = strlen(out);
+    while (n > 0 && (out[n-1] == '\n' || out[n-1] == '\r' || out[n-1] == ' '))
+        out[--n] = 0;
+    return n > 0 ? 0 : -1;
+}
+
 static int find_manager_apk(char *out, size_t cap)
 {
-    static const char *const pkgs[] = {
-        "me.weishu.kernelsu", "com.derq31.kernelsu",
-        "com.king.kernelsu",
-    };
-    DIR *app = opendir("/data/app");
+    char dyn[128] = "";
+    const char *pkgs[6];
+    size_t npkgs = 0;
+    DIR *app;
     struct dirent *e;
+
+    if (read_manager_pkg(dyn, sizeof dyn) == 0 && dyn[0])
+        pkgs[npkgs++] = dyn;
+    pkgs[npkgs++] = "com.rifsxd.ksunext";
+    pkgs[npkgs++] = "me.weishu.kernelsu";
+    pkgs[npkgs++] = "com.derq31.kernelsu";
+    pkgs[npkgs++] = "com.king.kernelsu";
+    pkgs[npkgs] = NULL;
+    app = opendir("/data/app");
 
     if (!app)
         return -1;
@@ -263,9 +283,12 @@ static int find_manager_apk(char *out, size_t cap)
             continue;
         while ((c = readdir(d))) {
             for (size_t i = 0; i < sizeof(pkgs) / sizeof(pkgs[0]); i++) {
-                size_t n = strlen(pkgs[i]);
+                size_t n;
                 char apk[600];
 
+                if (!pkgs[i])
+                    continue;
+                n = strlen(pkgs[i]);
                 if (strncmp(c->d_name, pkgs[i], n) != 0 ||
                     (c->d_name[n] != '-' && c->d_name[n] != 0))
                     continue;
