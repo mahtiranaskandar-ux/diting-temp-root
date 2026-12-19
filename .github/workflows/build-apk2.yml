@@ -78,16 +78,9 @@ jobs:
           if [ -n "$AAPT2" ] && [ -f "manager-update/managers/$M/base.apk" ]; then
             PKG=$("$AAPT2" dump badging "manager-update/managers/$M/base.apk" 2>/dev/null | grep '^package:' | sed -E "s/.*name='([^']+)'.*/\1/")
             echo "package_name from APK: $PKG"
-            PKG="$PKG" M="$M" python3 -c '
-import json, os
-from pathlib import Path
-pkg, m = os.environ["PKG"], os.environ["M"]
-mf = Path(f"manager-update/managers/{m}/manifest.json")
-d = json.loads(mf.read_text())
-d["package_name"] = pkg
-Path("app/assets/manifest.json").write_text(json.dumps(d, indent=2) + "\n")
-print(f"[+] manifest package_name={pkg}")
-'
+            cp -f "manager-update/managers/$M/manifest.json" app/assets/manifest.json
+            sed -i "s|\"package_name\": *\"[^\"]*\"|\"package_name\": \"$PKG\"|" app/assets/manifest.json
+            echo "[+] manifest package_name=$PKG"
           else
             cp -f "manager-update/managers/$M/manifest.json" app/assets/manifest.json
             echo "[!] aapt2/base.apk missing; using manifest.json as-is"
