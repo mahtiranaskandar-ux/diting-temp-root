@@ -90,6 +90,15 @@ public class MainActivity extends Activity {
     private Button grantBtn;
     private Button copyBtn;
 
+    // User-configurable run params (persisted in SharedPreferences)
+    private static final String PREFS = "diting_prefs";
+    private static final String K_CPU = "cpu_spec";
+    private static final String K_SPRAY = "spray_n";
+    private static final String K_SPREAD = "spread_ms";
+    private static final String DEF_CPU = "0-7";
+    private static final String DEF_SPRAY = "16384";
+    private static final String DEF_SPREAD = "1200";
+
     private final StringBuilder log = new StringBuilder();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -644,7 +653,52 @@ public class MainActivity extends Activity {
 
     // --------------------------------------------------------------- root flows
 
+    private String getPref(String k, String def) {
+        return getSharedPreferences(PREFS, MODE_PRIVATE).getString(k, def);
+    }
+
+    private void setPref(String k, String v) {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(k, v).apply();
+    }
+
+    private void promptRunParams(final Runnable onGo) {
+        LinearLayout lay = new LinearLayout(this);
+        lay.setOrientation(LinearLayout.VERTICAL);
+        lay.setPadding(40, 20, 40, 20);
+
+        final EditText eCpu = new EditText(this);
+        eCpu.setHint("CPU spec (0, 0-3, 0-7)");
+        eCpu.setText(getPref(K_CPU, DEF_CPU));
+        lay.addView(eCpu);
+
+        final EditText eSpray = new EditText(this);
+        eSpray.setHint("spray_n (8192, 12288, 16384)");
+        eSpray.setText(getPref(K_SPRAY, DEF_SPRAY));
+        lay.addView(eSpray);
+
+        final EditText eSpread = new EditText(this);
+        eSpread.setHint("spread_ms (600, 900, 1200)");
+        eSpread.setText(getPref(K_SPREAD, DEF_SPREAD));
+        lay.addView(eSpread);
+
+        new AlertDialog.Builder(this)
+            .setTitle("Run params")
+            .setView(lay)
+            .setPositiveButton("Run", (d, w) -> {
+                setPref(K_CPU, eCpu.getText().toString().trim());
+                setPref(K_SPRAY, eSpray.getText().toString().trim());
+                setPref(K_SPREAD, eSpread.getText().toString().trim());
+                onGo.run();
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+
     private void confirmRoot(final boolean ksu) {
+        promptRunParams(() -> confirmRootInner(ksu));
+    }
+
+    private void confirmRootInner(final boolean ksu) {
         String msg = "This runs a kernel use-after-free exploit (CVE-2026-99491) on diting / garnet.\n\n"
                 + "- Memory only: no boot/system/vendor writes, gone after reboot.\n"
                 + "- A reclaim miss can PANIC/REBOOT the device.\n"
@@ -705,7 +759,9 @@ public class MainActivity extends Activity {
             }
 
             String cmd = (ksu ? WORK + "/exp-ksu" : WORK + "/exp")
-                    + " --spread 16384 1200 --cpu 0-7"
+                    + " --spread " + getPref(K_SPRAY, DEF_SPRAY)
+                    + " " + getPref(K_SPREAD, DEF_SPREAD)
+                    + " --cpu " + getPref(K_CPU, DEF_CPU)
                     + (ksu ? " --syms " + SYMS_DEV : "");
             append("[*] exec: " + cmd);
             append("[!] If the device reboots or this log stops now, the run FAILED.");
