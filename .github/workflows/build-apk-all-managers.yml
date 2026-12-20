@@ -11,6 +11,14 @@ on:
         description: 'Managers data branch (contains managers/)'
         required: true
         default: 'manager-update'
+  workflow_call:
+    inputs:
+      branch:
+        type: string
+        required: true
+      manager_branch:
+        type: string
+        required: true
 
 permissions:
   contents: write
