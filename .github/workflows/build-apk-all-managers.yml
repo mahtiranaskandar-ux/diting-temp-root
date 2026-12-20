@@ -1,0 +1,276 @@
+name: Build APK (all managers bundled)
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: 'App code branch (contains app/, tool/, ksu/, port/)'
+        required: true
+        default: 'feat/multi-manager'
+      manager_branch:
+        description: 'Managers data branch (contains managers/)'
+        required: true
+        default: 'manager-update'
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    name: Build APK (bundle ALL managers)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout app code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+          fetch-depth: 0
+
+      - name: Checkout managers data
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.manager_branch }}
+          path: manager-update
+          fetch-depth: 0
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: 21
+          distribution: zulu
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+
+      - name: Cache Android SDK components
+        id: cache-android
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.ANDROID_HOME }}/build-tools/34.0.0
+            ${{ env.ANDROID_HOME }}/platforms/android-34
+            ${{ env.ANDROID_HOME }}/ndk/29.0.14206865
+          key: android-sdk-34-ndk29-linux
+
+      - name: Install Android SDK components
+        if: steps.cache-android.outputs.cache-hit != 'true'
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager --install "build-tools;34.0.0" "platforms;android-34" "ndk;29.0.14206865"
+
+      - name: Build exp + exp-ksu
+        env:
+          ANDROID_NDK: ${{ env.ANDROID_HOME }}/ndk/29.0.14206865
+        run: |
+          set -euo pipefail
+          sh tool/build.sh
+          ls -la tool/build/
+
+      - name: Bundle ALL managers into app/assets/managers/
+        run: |
+          set -euo pipefail
+          rm -f  app/assets/ksu-a12.ko app/assets/libksud.so app/assets/manifest.json
+          rm -rf app/assets/managers
+          mkdir -p app/assets/managers
+
+          FOUND=0
+          for D in manager-update/managers/*/; do
+            [ -d "$D" ] || continue
+            M=$(basename "$D")
+            for f in manifest.json kernelsu.ko libksud.so; do
+              [ -f "$D/$f" ] || { echo "[-] $M missing $f"; exit 1; }
+            done
+            mkdir -p "app/assets/managers/$M"
+            cp -f "$D/kernelsu.ko" "app/assets/managers/$M/"
+            cp -f "$D/libksud.so"  "app/assets/managers/$M/"
+            FOUND=$((FOUND+1))
+            echo "[+] bundled: $M"
+          done
+          [ "$FOUND" -ge 1 ] || { echo "[-] no managers found"; exit 1; }
+          echo "[+] total managers: $FOUND"
+
+          DEFAULT=$(tr -d '\n\r ' < manager-update/managers/active.txt 2>/dev/null || true)
+          echo "[*] active.txt -> '$DEFAULT'"
+
+          export DEFAULT
+          python3 - <<'PY'
+          import json, hashlib, os
+          from pathlib import Path
+          src_root = Path("manager-update/managers")
+          dst_root = Path("app/assets/managers")
+          managers = []
+          for d in sorted(dst_root.iterdir()):
+              if not d.is_dir(): continue
+              src_meta = src_root / d.name / "manifest.json"
+              meta = json.loads(src_meta.read_text()) if src_meta.exists() else {}
+              hashes = meta.get("hashes", {})
+              for fn in ("kernelsu.ko", "libksud.so"):
+                  want = hashes.get(fn, "")
+                  got = hashlib.sha256((d / fn).read_bytes()).hexdigest()
+                  if want and got != want:
+                      raise SystemExit(f"[-] SHA mismatch {d.name}/{fn}: want {want} got {got}")
+              pkg = meta.get("package_name", "").strip()
+              if not pkg:
+                  raise SystemExit(f"[-] {d.name}: missing package_name")
+              managers.append({
+                  "name": d.name,
+                  "display_name": meta.get("name", d.name),
+                  "package_name": pkg,
+                  "version": meta.get("version", ""),
+                  "ko_sha256": hashes.get("kernelsu.ko", ""),
+                  "libksud_sha256": hashes.get("libksud.so", ""),
+              })
+          if not managers:
+              raise SystemExit("[-] no managers found")
+          default = os.environ.get("DEFAULT", "")
+          if not any(m["name"] == default for m in managers):
+              print(f"[!] active.txt '{default}' not found -> default = {managers[0]['name']}")
+              default = managers[0]["name"]
+          Path("app/assets/manifest.json").write_text(
+              json.dumps({"default": default, "managers": managers}, indent=2) + "\n"
+          )
+          print(f"[+] manifest.json: {len(managers)} managers, default={default}")
+          for m in managers:
+              print(f"    - {m['name']}: {m['package_name']}")
+          PY
+
+          cp -f tool/build/exp      app/assets/exp
+          cp -f tool/build/exp-ksu  app/assets/exp-ksu
+          cp -f ksu/ko_syms_5.10.246-diting.txt app/assets/ko-syms-5.10.246-diting.txt
+          chmod 755 app/assets/exp app/assets/exp-ksu
+          find app/assets/managers -name 'libksud.so' -exec chmod 755 {} \;
+
+          ls -la app/assets/
+          ls -la app/assets/managers/
+
+      - name: Inject ALL package queries into AndroidManifest.xml
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, re
+          from pathlib import Path
+          mf = json.loads(Path("app/assets/manifest.json").read_text())
+          pkgs = [m["package_name"] for m in mf["managers"] if m["package_name"]]
+          all_pkgs = list(dict.fromkeys(["moe.shizuku.privileged.api"] + pkgs))
+          manifest_path = Path("app/AndroidManifest.xml")
+          xml = manifest_path.read_text()
+          new_block = (
+              "    <queries>\n"
+              + "\n".join(f'        <package android:name="{p}" />' for p in all_pkgs)
+              + "\n    </queries>"
+          )
+          m = re.search(r'\s*<queries>.*?</queries>', xml, re.DOTALL)
+          if not m:
+              raise SystemExit("[-] <queries> block not found")
+          xml = xml[:m.start()] + "\n" + new_block + xml[m.end():]
+          manifest_path.write_text(xml)
+          print(f"[+] injected {len(all_pkgs)} packages:")
+          for p in all_pkgs: print(f"    - {p}")
+          PY
+          grep -nE '<queries>|</queries>|<package android:name' app/AndroidManifest.xml
+
+      - name: Check ko-syms across ALL managers
+        id: ko_syms
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import subprocess
+          from pathlib import Path
+          syms_path = Path("ksu/ko_syms_5.10.246-diting.txt")
+          kallsyms_path = Path("port/garnet-5.10.246.kallsyms.txt")
+          kallsyms = {}
+          for line in kallsyms_path.read_text().splitlines():
+              parts = line.split()
+              if len(parts) >= 3:
+                  kallsyms[parts[2]] = parts[0]
+          existing = set()
+          for line in syms_path.read_text().splitlines():
+              p = line.split()
+              if p: existing.add(p[0])
+          all_missing = set()
+          for ko in sorted(Path("app/assets/managers").glob("*/kernelsu.ko")):
+              out = subprocess.check_output(["readelf", "-sW", str(ko)], text=True)
+              undef = set()
+              for line in out.splitlines():
+                  parts = line.split()
+                  if len(parts) >= 8 and parts[6] == "UND" and parts[7] != "UND":
+                      undef.add(parts[7])
+              missing = undef - existing
+              print(f"[*] {ko.parent.name}: undef={len(undef)} missing={len(missing)}")
+              all_missing |= missing
+          added, unresolved = [], []
+          for s in sorted(all_missing):
+              if s in kallsyms:
+                  added.append(f"{s} 0x{kallsyms[s]}")
+                  print(f"  + {s} 0x{kallsyms[s]}")
+              else:
+                  unresolved.append(s)
+                  print(f"  ! {s} (NOT in kallsyms)")
+          if unresolved:
+              print(f"[-] {len(unresolved)} unresolved: {unresolved[:20]}")
+              raise SystemExit(1)
+          if added:
+              with syms_path.open("a") as f:
+                  f.write("\n" + "\n".join(added) + "\n")
+              print(f"[+] appended {len(added)} symbols")
+          else:
+              print("[+] no new symbols")
+          Path("/tmp/ko_syms_added").write_text(str(len(added)))
+          PY
+          ADDED=$(cat /tmp/ko_syms_added)
+          echo "added=$ADDED" >> $GITHUB_OUTPUT
+          cp -f ksu/ko_syms_5.10.246-diting.txt app/assets/ko-syms-5.10.246-diting.txt
+
+      - name: Update SYMS_SHA in app/build.sh
+        run: |
+          set -euo pipefail
+          SYMS_SHA=$(sha256sum app/assets/ko-syms-5.10.246-diting.txt | cut -d' ' -f1)
+          sed -i "s|^SYMS_SHA=.*|SYMS_SHA=$SYMS_SHA|" app/build.sh
+          grep -E '^SYMS_SHA=' app/build.sh
+
+      - name: Commit ko-syms + SYMS_SHA update (if any)
+        if: steps.ko_syms.outputs.added != '0'
+        run: |
+          set -euo pipefail
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add ksu/ko_syms_5.10.246-diting.txt app/build.sh
+          if git diff --cached --quiet; then
+            echo "no changes"
+            exit 0
+          fi
+          git commit -m "chore(ko-syms): auto-add ${{ steps.ko_syms.outputs.added }} symbols (multi-manager)"
+          git push origin HEAD:${{ inputs.branch }}
+
+      - name: Build APK
+        env:
+          ANDROID_SDK: ${{ env.ANDROID_HOME }}
+          ANDROID_NDK: ${{ env.ANDROID_HOME }}/ndk/29.0.14206865
+        run: |
+          set -euo pipefail
+          cd app
+          sh build.sh
+          cd ..
+          mv app/DitingTempRoot.apk DitingTempRoot.apk
+
+      - name: Verify APK
+        run: |
+          set -euo pipefail
+          ls -la DitingTempRoot.apk
+          sha256sum DitingTempRoot.apk
+          echo "--- assets in APK ---"
+          unzip -l DitingTempRoot.apk | grep -E 'assets/(managers|manifest\.json|exp|ksu|libksud)' || true
+          echo "--- queries ---"
+          AAPT2=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name aapt2 2>/dev/null | head -1)
+          "$AAPT2" dump xmltree DitingTempRoot.apk --file AndroidManifest.xml \
+            | grep -A2 -i 'E: queries' || true
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: DitingTempRoot-all-managers
+          path: DitingTempRoot.apk
+          archive: false
+          retention-days: 30
