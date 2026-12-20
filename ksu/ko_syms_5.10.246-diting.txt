@@ -264,3 +264,15 @@ down_read_trylock 0xffffffc0081e909c
 full_name_hash 0xffffffc008565774
 hex_to_bin 0xffffffc0089eac9c
 memchr_inv 0xffffffc008a7d900
+
+__cpu_possible_mask 0xffffffc00a799de8
+__get_free_pages 0xffffffc0084bcf48
+__per_cpu_offset 0xffffffc00a79a558
+__sw_hweight64 0xffffffc0089fd118
+_ctype 0xffffffc00a23fed7
+_raw_write_lock 0xffffffc009a0f094
+_raw_write_unlock 0xffffffc009a0ecec
+free_pages 0xffffffc0084bc4dc
+init_uts_ns 0xffffffc00a7abc28
+param_ops_charp 0xffffffc00a14c5a0
+strncasecmp 0xffffffc008a7d564
