@@ -79,12 +79,11 @@ jobs:
           for D in manager-update/managers/*/; do
             [ -d "$D" ] || continue
             M=$(basename "$D")
-            for f in manifest.json kernelsu.ko libksud.so; do
+            for f in manifest.json kernelsu.ko; do
               [ -f "$D/$f" ] || { echo "[-] $M missing $f"; exit 1; }
             done
             mkdir -p "app/assets/managers/$M"
             cp -f "$D/kernelsu.ko" "app/assets/managers/$M/"
-            cp -f "$D/libksud.so"  "app/assets/managers/$M/"
             FOUND=$((FOUND+1))
             echo "[+] bundled: $M"
           done
@@ -106,7 +105,7 @@ jobs:
               src_meta = src_root / d.name / "manifest.json"
               meta = json.loads(src_meta.read_text()) if src_meta.exists() else {}
               hashes = meta.get("hashes", {})
-              for fn in ("kernelsu.ko", "libksud.so"):
+              for fn in ("kernelsu.ko",):
                   want = hashes.get(fn, "")
                   got = hashlib.sha256((d / fn).read_bytes()).hexdigest()
                   if want and got != want:
@@ -140,7 +139,6 @@ jobs:
           cp -f tool/build/exp-ksu  app/assets/exp-ksu
           cp -f ksu/ko_syms_5.10.246-diting.txt app/assets/ko-syms-5.10.246-diting.txt
           chmod 755 app/assets/exp app/assets/exp-ksu
-          find app/assets/managers -name 'libksud.so' -exec chmod 755 {} \;
 
           ls -la app/assets/
           ls -la app/assets/managers/
