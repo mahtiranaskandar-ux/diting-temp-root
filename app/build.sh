@@ -85,7 +85,7 @@ mf = json.loads((root / "manifest.json").read_text())
 assert mf.get("managers"), "manifest has no managers"
 for m in mf["managers"]:
     d = root / "managers" / m["name"]
-    for fn, key in [("kernelsu.ko", "ko_sha256"), ("libksud.so", "libksud_sha256")]:
+    for fn, key in [("kernelsu.ko", "ko_sha256")]:
         f = d / fn
         assert f.is_file(), f"missing {f}"
         if m.get(key):

@@ -954,8 +954,10 @@ public class MainActivity extends Activity {
                     fw.write(managerPackage());
                     fw.close();
                 } catch (Throwable ignored) {}
-                ShizukuShell.pushAsset(getAssets(), "managers/" + managerDirName() + "/libksud.so", LIBKSUD_DEV, 0644,
-                        this::append);
+                MgrInfo mi = selectedManagerInfo();
+                    if (mi == null || mi.packageName == null) throw new java.io.IOException("no selected manager info");
+                    if (!isPkgInstalled(mi.packageName)) throw new java.io.IOException(mi.packageName + " not installed");
+                    extractLibksud(mi.packageName);
             } else {
                 ShizukuShell.pushAsset(getAssets(), "exp", WORK + "/exp", 0755,
                         this::append);
@@ -1150,6 +1152,24 @@ public class MainActivity extends Activity {
         append("[*] su_proof=" + root + " su_enforce=" + enforcing
                 + " module_loaded=" + module);
         return root && enforcing && module;
+    }
+
+    private MgrInfo selectedManagerInfo() {
+        if (selectedManager == null) return null;
+        for (MgrInfo m : readManagersFromManifest()) if (selectedManager.equals(m.name)) return m;
+        return null;
+    }
+    private void extractLibksud(String pkg) throws Exception {
+        android.content.pm.ApplicationInfo ai = getPackageManager().getApplicationInfo(pkg, 0);
+        String apk = ai.sourceDir;
+        if (apk == null) throw new java.io.IOException("no sourceDir for " + pkg);
+        String script = "A='" + apk + "'; D=" + LIBKSUD_DEV + "; rm -f $D; "
+            + "unzip -p \"$A\" lib/arm64-v8a/libksud.so > $D 2>/dev/null; "
+            + "if [ ! -s $D ]; then rm -f $D; for E in $(unzip -l \"$A\" 2>/dev/null | grep -o 'lib/arm64-v8a/[^ ]*\\.so'); do "
+            + "unzip -p \"$A\" \"$E\" > $D 2>/dev/null; grep -q late-load $D && break; rm -f $D; done; fi; "
+            + "if [ -s $D ]; then chmod 644 $D; echo EXTRACTED_OK; else echo EXTRACTED_FAIL; exit 1; fi";
+        ShizukuShell.Result r = ShizukuShell.sh(script, 60000, this::append);
+        if (r.code != 0) throw new java.io.IOException("libksud extract failed rc=" + r.code);
     }
 
     private String manifestPackageName() {
