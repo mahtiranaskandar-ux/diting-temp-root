@@ -257,3 +257,10 @@ fsnotify_destroy_group 0xffffffc0085ebd3c
 mutex_trylock 0xffffffc009a06afc
 
 fsnotify_wait_marks_destroyed 0xffffffc0085ef904
+
+capable 0xffffffc0081471a4
+dentry_path_raw 0xffffffc0085c5224
+down_read_trylock 0xffffffc0081e909c
+full_name_hash 0xffffffc008565774
+hex_to_bin 0xffffffc0089eac9c
+memchr_inv 0xffffffc008a7d900
