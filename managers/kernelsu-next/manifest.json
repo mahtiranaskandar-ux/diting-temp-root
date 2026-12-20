@@ -1,7 +1,7 @@
 {
   "name": "kernelsu-next",
   "package_name": "com.rifsxd.ksunext",
-  "version": "v3.4.2",
+  "version": "v3.4.2-412-g637c18ba",
   "hashes": {
     "base.apk": "9e362889d0f744af572d58d3fd83e940af82b02b8e4241130c26f05c41dff842",
     "kernelsu.ko": "c798abb4a686a55b8ca66daa599ce20b52774a9c71b27223da52c337d3850e9a",
