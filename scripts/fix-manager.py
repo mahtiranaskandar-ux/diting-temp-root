@@ -26,6 +26,10 @@ def sha256(p: Path) -> str:
     return h.hexdigest()
 
 
+def sha256_if_exists(p: Path) -> str:
+    return sha256(p) if p.is_file() else ""
+
+
 def find_aapt2() -> str:
     for cand in (os.environ.get("AAPT2"), shutil.which("aapt2")):
         if cand and Path(cand).exists():
@@ -44,6 +48,15 @@ def find_aapt2() -> str:
                 if a.is_file():
                     return str(a)
     raise SystemExit("aapt2 not found (set AAPT2 or ANDROID_HOME)")
+
+
+def extract_version(apk: Path) -> str:
+    out = subprocess.check_output(
+        [find_aapt2(), "dump", "badging", str(apk)],
+        text=True, errors="replace"
+    )
+    m = re.search(r"versionName='([^']*)'", out)
+    return m.group(1) if m else ""
 
 
 def extract_package_name(apk: Path) -> str:
@@ -69,6 +82,9 @@ def main():
     if not apk.is_file():
         raise SystemExit(f"base.apk not found in {src}")
 
+    if not (src / "kernelsu.ko").is_file():
+        raise SystemExit(f"kernelsu.ko not found in {src} — required")
+
     pkg = extract_package_name(apk)
     print(f"[+] package_name from APK: {pkg}")
 
@@ -76,8 +92,12 @@ def main():
     hashes = {
         "base.apk": sha256(apk),
         "kernelsu.ko": sha256(src / "kernelsu.ko"),
-        "libksud.so": sha256(src / "libksud.so"),
     }
+    libksud_sha = sha256_if_exists(src / "libksud.so")
+    if libksud_sha:
+        hashes["libksud.so"] = libksud_sha
+    else:
+        print("[*] libksud.so not present — skipped")
     (src / "hashes.txt").write_text(
         "\n".join(f"{v}  {k}" for k, v in hashes.items()) + "\n"
     )
@@ -89,6 +109,10 @@ def main():
     d["name"] = d.get("name", name)
     d["package_name"] = pkg
     d["hashes"] = hashes
+    ver = extract_version(apk)
+    if ver and not d.get("version"):
+        d["version"] = ver
+        print(f"[+] version from APK: {ver}")
     mf.write_text(json.dumps(d, indent=2) + "\n")
     print(f"[+] manifest.json package_name={pkg}")
 
