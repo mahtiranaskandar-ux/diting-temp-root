@@ -1,0 +1,67 @@
+name: Pipeline — Prepare managers then build APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: 'App code branch'
+        required: true
+        default: 'feat/multi-manager'
+      manager_branch:
+        description: 'Managers data branch'
+        required: true
+        default: 'manager-update'
+
+permissions:
+  contents: write
+
+jobs:
+  prepare-managers:
+    name: Prepare managers (validate + fix)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout manager-update
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.manager_branch }}
+          fetch-depth: 0
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+
+      - name: Install aapt2 (build-tools 34)
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager --install "build-tools;34.0.0"
+
+      - name: Run prepare-managers.py
+        run: |
+          set -euo pipefail
+          AAPT2=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name aapt2 2>/dev/null | head -1)
+          export AAPT2
+          python3 scripts/prepare-managers.py
+
+      - name: Commit manifest updates (if any)
+        run: |
+          set -euo pipefail
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add managers/
+          if git diff --cached --quiet; then
+            echo "[+] no manifest changes"
+            exit 0
+          fi
+          git commit -m "chore(managers): auto-prepare (package_name/version)"
+          git pull --rebase origin "${{ inputs.manager_branch }}" || true
+          git push origin HEAD:${{ inputs.manager_branch }}
+
+  build-apk:
+    name: Build APK (all managers)
+    needs: prepare-managers
+    uses: ./.github/workflows/build-apk-all-managers.yml
+    with:
+      branch: ${{ inputs.branch }}
+      manager_branch: ${{ inputs.manager_branch }}
+    secrets: inherit
