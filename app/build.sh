@@ -38,9 +38,7 @@ R8_SHA=1067d4bb884a065f7a73119e8adbfecfe260d5c53018a4cb4f2592061cbf62a2
 R8_JAR="$DEPS/r8-$R8_VERSION.jar"
 
 # Pinned KernelSU artifacts (downloaded by fetch-assets.sh).
-KO_SHA=ddf044697c700ab94b245c7a9a3d51094d4465ad84aa4dae4a080824fc886e11
 SYMS_SHA=bade9438ec4a78c377df6193355f65dfb02a1210cb965cb3d1153efcdca9ef80
-LIBKSUD_SHA=1fee453f0ccee3bf27afd0f0cd1508ea290057002b3e1d1f489a13afd6bc62e8
 
 fail() {
     echo "[-] $*" >&2
@@ -67,19 +65,34 @@ need "$JAVA_HOME/bin/keytool"
 [ -f "$ANDROID_JAR" ] || fail "missing $ANDROID_JAR"
 
 if [ ! -x "$ROOT/assets/exp" ] || [ ! -x "$ROOT/assets/exp-ksu" ] \
-        || [ ! -f "$ROOT/assets/ksu-a12.ko" ] \
         || [ ! -f "$ROOT/assets/ko-syms-5.10.246-diting.txt" ] \
-        || [ ! -f "$ROOT/assets/libksud.so" ]; then
-    echo "[*] assets incomplete; running fetch-assets.sh"
-    sh "$ROOT/../scripts/fetch-assets.sh"
+        || [ ! -f "$ROOT/assets/manifest.json" ] \
+        || [ ! -d "$ROOT/assets/managers" ]; then
+    fail "assets incomplete: need exp, exp-ksu, ko-syms, manifest.json, managers/"
 fi
 
 echo "[*] verifying assets"
 [ -x "$ROOT/assets/exp" ] || fail "missing assets/exp"
 [ -x "$ROOT/assets/exp-ksu" ] || fail "missing assets/exp-ksu"
-check_sha "$ROOT/assets/ksu-a12.ko" "$KO_SHA"
 check_sha "$ROOT/assets/ko-syms-5.10.246-diting.txt" "$SYMS_SHA"
-check_sha "$ROOT/assets/libksud.so" "$LIBKSUD_SHA"
+
+echo "[*] verifying manager bundle"
+python3 - "$ROOT/assets" <<'PYPY'
+import json, hashlib, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+mf = json.loads((root / "manifest.json").read_text())
+assert mf.get("managers"), "manifest has no managers"
+for m in mf["managers"]:
+    d = root / "managers" / m["name"]
+    for fn, key in [("kernelsu.ko", "ko_sha256"), ("libksud.so", "libksud_sha256")]:
+        f = d / fn
+        assert f.is_file(), f"missing {f}"
+        if m.get(key):
+            got = hashlib.sha256(f.read_bytes()).hexdigest()
+            assert got == m[key], f"SHA mismatch {m['name']}/{fn}"
+print(f"[+] verified {len(mf['managers'])} managers: " + ", ".join(x["name"] for x in mf["managers"]))
+PYPY
 
 mkdir -p "$DEPS" "$BUILD/gen" "$BUILD/classes" "$BUILD/dex" "$BUILD/res"
 

@@ -88,6 +88,8 @@ public class MainActivity extends Activity {
     private Button checkBtn;
     private Button rootBtn;
     private Button ksuBtn;
+    private Spinner managerSpinner;
+    private String selectedManager = null;
     private Button cmdBtn;
     private Button quitBtn;
     private Button grantBtn;
@@ -122,6 +124,7 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         buildUi();
+        setupManagerSpinner();
 
         Shizuku.addBinderReceivedListenerSticky(new Shizuku.OnBinderReceivedListener() {
             @Override
@@ -193,6 +196,31 @@ public class MainActivity extends Activity {
         statusView.setPadding(dp(6), dp(5), dp(6), dp(5));
         root.addView(statusView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // --- manager selector row ---
+        LinearLayout mgrRow = new LinearLayout(this);
+        mgrRow.setOrientation(LinearLayout.HORIZONTAL);
+        mgrRow.setPadding(0, dp(4), 0, dp(4));
+        TextView mgrLabel = new TextView(this);
+        mgrLabel.setText("Manager: ");
+        mgrLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        mgrRow.addView(mgrLabel);
+        managerSpinner = new Spinner(this);
+        managerSpinner.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        mgrRow.addView(managerSpinner);
+        Button mgrRefresh = new Button(this);
+        mgrRefresh.setText("\u21bb");
+        mgrRefresh.setAllCaps(false);
+        mgrRefresh.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        mgrRefresh.setMinimumHeight(0);
+        mgrRefresh.setMinimumWidth(dp(48));
+        mgrRefresh.setPadding(dp(8), 0, dp(8), 0);
+        mgrRefresh.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { setupManagerSpinner(); }
+        });
+        mgrRow.addView(mgrRefresh);
+        root.addView(mgrRow);
 
         checkBtn = makeButton("Check");
         rootBtn = makeButton("Root (non-KSU)");
@@ -915,7 +943,7 @@ public class MainActivity extends Activity {
             if (ksu) {
                 ShizukuShell.pushAsset(getAssets(), "exp-ksu", WORK + "/exp-ksu", 0755,
                         this::append);
-                ShizukuShell.pushAsset(getAssets(), "ksu-a12.ko", KO_DEV, 0644, this::append);
+                ShizukuShell.pushAsset(getAssets(), "managers/" + managerDirName() + "/kernelsu.ko", KO_DEV, 0644, this::append);
                 ShizukuShell.pushAsset(getAssets(), "ko-syms-5.10.246-diting.txt",
                         SYMS_DEV, 0644, this::append);
                 // اكتب اسم حزمة المدير ليقرأه ksu_boot.c
@@ -926,7 +954,7 @@ public class MainActivity extends Activity {
                     fw.write(managerPackage());
                     fw.close();
                 } catch (Throwable ignored) {}
-                ShizukuShell.pushAsset(getAssets(), "libksud.so", LIBKSUD_DEV, 0644,
+                ShizukuShell.pushAsset(getAssets(), "managers/" + managerDirName() + "/libksud.so", LIBKSUD_DEV, 0644,
                         this::append);
             } else {
                 ShizukuShell.pushAsset(getAssets(), "exp", WORK + "/exp", 0755,
@@ -1125,21 +1153,13 @@ public class MainActivity extends Activity {
     }
 
     private String manifestPackageName() {
-        try (java.io.InputStream is = getAssets().open("manifest.json")) {
-            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
-            byte[] buf = new byte[1024];
-            int n;
-            while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
-            String json = bos.toString("UTF-8");
-            int idx = json.indexOf("\"package_name\"");
-            if (idx < 0) return null;
-            int q1 = json.indexOf('"', idx + 14);
-            int q2 = json.indexOf('"', q1 + 1);
-            if (q1 < 0 || q2 < 0) return null;
-            return json.substring(q1 + 1, q2);
-        } catch (Throwable t) {
-            return null;
+        if (selectedManager != null) {
+            java.util.List<MgrInfo> mgrs = readManagersFromManifest();
+            for (MgrInfo m : mgrs) {
+                if (selectedManager.equals(m.name)) return m.packageName;
+            }
         }
+        return null;
     }
 
     private String managerPackage() {
@@ -1165,6 +1185,143 @@ public class MainActivity extends Activity {
         } catch (Throwable t) {
             return false;
         }
+    }
+
+    // ---------------------------------------------------- multi-manager support
+
+    private static class MgrInfo {
+        String name;
+        String displayName;
+        String packageName;
+        String version;
+    }
+
+    private String managerDirName() {
+        return (selectedManager != null && !selectedManager.isEmpty())
+                ? selectedManager : "KernelSU";
+    }
+
+    private String extractJson(String obj, String key) {
+        String k = "\"" + key + "\"";
+        int i = obj.indexOf(k);
+        if (i < 0) return null;
+        int c = obj.indexOf(':', i + k.length());
+        if (c < 0) return null;
+        int q1 = obj.indexOf('"', c + 1);
+        if (q1 < 0) return null;
+        int q2 = obj.indexOf('"', q1 + 1);
+        if (q2 < 0) return null;
+        return obj.substring(q1 + 1, q2);
+    }
+
+    private java.util.List<MgrInfo> readManagersFromManifest() {
+        java.util.List<MgrInfo> out = new java.util.ArrayList<>();
+        try (java.io.InputStream is = getAssets().open("manifest.json")) {
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[2048];
+            int n;
+            while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
+            String json = bos.toString("UTF-8");
+
+            int managersIdx = json.indexOf("\"managers\"");
+            if (managersIdx < 0) return out;
+            int arrStart = json.indexOf('[', managersIdx);
+            if (arrStart < 0) return out;
+
+            int depth = 0, objStart = -1;
+            for (int i = arrStart; i < json.length(); i++) {
+                char c = json.charAt(i);
+                if (c == '[') {
+                    depth++;
+                } else if (c == ']') {
+                    depth--;
+                    if (depth == 0) break;
+                } else if (c == '{') {
+                    if (depth == 1) objStart = i;
+                    depth++;
+                } else if (c == '}') {
+                    depth--;
+                    if (depth == 1 && objStart >= 0) {
+                        String obj = json.substring(objStart, i + 1);
+                        MgrInfo m = new MgrInfo();
+                        m.name = extractJson(obj, "name");
+                        m.displayName = extractJson(obj, "display_name");
+                        m.packageName = extractJson(obj, "package_name");
+                        m.version = extractJson(obj, "version");
+                        if (m.name != null && m.packageName != null) {
+                            if (m.displayName == null || m.displayName.isEmpty())
+                                m.displayName = m.name;
+                            out.add(m);
+                        }
+                        objStart = -1;
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            append("[!] readManagersFromManifest: " + t);
+        }
+        return out;
+    }
+
+    private boolean isPkgInstalled(String pkg) {
+        try {
+            getPackageManager().getPackageInfo(pkg, 0);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private void setupManagerSpinner() {
+        final java.util.List<MgrInfo> managers = readManagersFromManifest();
+        if (managers.isEmpty()) {
+            append("[!] no managers found in manifest.json");
+            return;
+        }
+        String[] labels = new String[managers.size()];
+        for (int i = 0; i < managers.size(); i++) {
+            MgrInfo m = managers.get(i);
+            String tag = isPkgInstalled(m.packageName) ? " [installed]" : " [NOT installed]";
+            labels[i] = m.displayName + " (" + m.name + ")" + tag;
+        }
+        managerSpinner.setAdapter(new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item, labels));
+
+        String saved = getSharedPreferences(PREFS, MODE_PRIVATE).getString("manager", null);
+        int pick = -1;
+        if (saved != null) {
+            for (int i = 0; i < managers.size(); i++) {
+                if (managers.get(i).name.equals(saved)) { pick = i; break; }
+            }
+        }
+        if (pick < 0) {
+            for (int i = 0; i < managers.size(); i++) {
+                if (isPkgInstalled(managers.get(i).packageName)) { pick = i; break; }
+            }
+        }
+        if (pick < 0) pick = 0;
+
+        final boolean[] initialized = { false };
+        managerSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
+                if (!initialized[0]) return;
+                if (pos < 0 || pos >= managers.size()) return;
+                selectedManager = managers.get(pos).name;
+                getSharedPreferences(PREFS, MODE_PRIVATE)
+                        .edit().putString("manager", selectedManager).apply();
+                append("[*] Manager changed: " + selectedManager
+                        + " pkg=" + managers.get(pos).packageName);
+            }
+            @Override public void onNothingSelected(AdapterView<?> p) {}
+        });
+
+        managerSpinner.setSelection(pick, false);
+        initialized[0] = true;
+        selectedManager = managers.get(pick).name;
+        append("[*] Manager selected: " + selectedManager
+                + " pkg=" + managers.get(pick).packageName
+                + (isPkgInstalled(managers.get(pick).packageName)
+                        ? " [installed]" : " [NOT installed]"));
     }
 
     // -------------------------------------------------------------- rootcmd

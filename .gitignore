@@ -26,3 +26,11 @@ toolchain/
 __pycache__/
 *.pyc
 .manager-inspect/
+app/assets/managers/
+app/assets/manifest.json
+app/assets/ksu-a12.ko
+app/assets/libksud.so
+app/assets/exp
+app/assets/exp-ksu
+app/assets/ko-syms-5.10.246-diting.txt
+*.bak
