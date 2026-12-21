@@ -276,3 +276,5 @@ free_pages 0xffffffc0084bc4dc
 init_uts_ns 0xffffffc00a7abc28
 param_ops_charp 0xffffffc00a14c5a0
 strncasecmp 0xffffffc008a7d564
+
+kmalloc_order_trace 0xffffffc008468358

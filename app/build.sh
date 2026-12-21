@@ -38,7 +38,7 @@ R8_SHA=1067d4bb884a065f7a73119e8adbfecfe260d5c53018a4cb4f2592061cbf62a2
 R8_JAR="$DEPS/r8-$R8_VERSION.jar"
 
 # Pinned KernelSU artifacts (downloaded by fetch-assets.sh).
-SYMS_SHA=ba89e1b6c0bc9d7e39d04baed0cfe1be0e6398f71df5e2857d7a4abd4818a892
+SYMS_SHA=9954197ecfb2d638ef3a961e783d3c663377c56f65157d78a8f326ac5bcbe4fd
 
 fail() {
     echo "[-] $*" >&2
