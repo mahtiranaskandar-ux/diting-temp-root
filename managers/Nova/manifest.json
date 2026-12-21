@@ -2,9 +2,9 @@
   "name": "Nova",
   "package_name": "com.sukisu.nova",
   "hashes": {
-    "base.apk": "0c6cc5f62ad43f8d6e778cdb9bde18bc5980c828168adf15acc740c3120ada9d",
-    "kernelsu.ko": "3b669b23b8b826a30666189514fdcf9db8eb11e55453df3c2d9c29d788bca65b",
-    "libksud.so": "bc1eb00ed5c79fb6b33001e48e6f23427d64751a92cdd6c1219da59348ba5967"
+    "base.apk": "3b3d339b4aa45295bf4cb54bcfe15269fcaabf9d972110e5bc358f3528e82f0e",
+    "kernelsu.ko": "e84fdb808cd0fa52c75ecdd96b1b7244057e966258997a0dc4c66afba0249edb",
+    "libksud.so": "b14fcea1fa7705511d5082989a6ee8c429fcd4ef6107637350949798a6c841e7"
   },
   "version": "v3.0.0-r1"
 }
