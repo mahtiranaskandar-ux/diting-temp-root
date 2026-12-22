@@ -997,8 +997,13 @@ static void ksu_child_stage(void) {
     if (n <= 0)
         return;
     cb[n] = 0;
-    if (sscanf(cb, "%15s %llx %159s", mode, &slide, syms) < 2)
+    char ksm[16] = "";
+    if (sscanf(cb, "%15s %llx %159s %15s", mode, &slide, syms, ksm) < 2)
         return;
+    if (ksm[0])
+        setenv("KSUD_MODE", ksm, 1);
+    else
+        setenv("KSUD_MODE", "finit_module", 1);
     if (!syms[0])
         snprintf(syms, sizeof syms, "%s",
                  "/data/local/tmp/ko-syms-5.10.246-diting.txt");
@@ -2269,8 +2274,8 @@ int main(int argc, char **argv) {
 
         if (kf >= 0) {
             char kb[320];
-            int kn = snprintf(kb, sizeof kb, "inline %#llx %s\n", slide,
-                              syms);
+            int kn = snprintf(kb, sizeof kb, "inline %#llx %s %s\n", slide,
+                              syms, ksud_mode ? "late-load" : "finit_module");
 
             (void)!write(kf, kb, (size_t)kn);
             close(kf);

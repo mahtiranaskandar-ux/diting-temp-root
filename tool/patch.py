@@ -813,8 +813,8 @@ STEP6_NEW = r'''#ifndef DITING_NO_KSU
 
         if (kf >= 0) {
             char kb[320];
-            int kn = snprintf(kb, sizeof kb, "inline %#llx %s\n", slide,
-                              syms);
+            int kn = snprintf(kb, sizeof kb, "inline %#llx %s %s\n", slide,
+                              syms, ksud_mode ? "late-load" : "finit_module");
 
             (void)!write(kf, kb, (size_t)kn);
             close(kf);
@@ -1330,6 +1330,21 @@ def main():
     if text.count(STEP6_OLD) != 1:
         die("step 6 block not found")
     text = text.replace(STEP6_OLD, STEP6_NEW)
+
+    # ksu_child_stage: read ksud_mode from ksu.cfg and setenv
+    _kcs_old = """    if (sscanf(cb, "%15s %llx %159s", mode, &slide, syms) < 2)
+        return;"""
+    _kcs_new = """    char ksm[16] = "";
+    if (sscanf(cb, "%15s %llx %159s %15s", mode, &slide, syms, ksm) < 2)
+        return;
+    if (ksm[0])
+        setenv("KSUD_MODE", ksm, 1);
+    else
+        setenv("KSUD_MODE", "finit_module", 1);"""
+    if text.count(_kcs_old) == 1:
+        text = text.replace(_kcs_old, _kcs_new)
+    else:
+        die("ksu_child_stage sscanf not found")
 
     if text.count(STEP9_OLD) != 1:
         die("step 9 block not found")
