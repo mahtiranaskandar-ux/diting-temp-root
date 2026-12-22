@@ -106,6 +106,8 @@ public class MainActivity extends Activity {
     private static final String DEF_AVC_MODE = "newest";
     private static final String K_ATTEMPTS = "attempts";
     private static final String DEF_ATTEMPTS = "4";
+    private static final String K_AVC_SCHED = "avc_sched";
+    private static final String DEF_AVC_SCHED = "";
     private static final String DEF_CPU = "0-7";
     private static final String DEF_SPRAY = "16384";
     private static final String DEF_SPREAD = "1200";
@@ -812,6 +814,16 @@ public class MainActivity extends Activity {
         for (int i = 0; i < avcOpts.length; i++)
             if (avcOpts[i].equals(curAvc)) { spAvc.setSelection(i); break; }
 
+        // --- AVC hybrid schedule (overrides AVC mode if non-empty) ---
+        TextView lSched = new TextView(this);
+        lSched.setText("AVC hybrid (e.g. newest:2,allcand:2)");
+        lay.addView(lSched);
+        final EditText eSched = new EditText(this);
+        eSched.setHint("newest:2,percan:2  (empty = use AVC mode)");
+        eSched.setInputType(InputType.TYPE_CLASS_TEXT);
+        eSched.setText(getPref(K_AVC_SCHED, DEF_AVC_SCHED));
+        lay.addView(eSched);
+
         // --- Attempts ---
         TextView lAtt = new TextView(this);
         lAtt.setText("Attempts");
@@ -883,6 +895,7 @@ public class MainActivity extends Activity {
                 }
                 setPref(K_PATCH_DELAY, delay);
                 setPref(K_AVC_MODE, (String) spAvc.getSelectedItem());
+                setPref(K_AVC_SCHED, eSched.getText().toString().trim());
                 String att;
                 if (spAtt.getSelectedItemPosition() == attOpts.length - 1) {
                     att = eAtt.getText().toString().trim();
@@ -963,12 +976,16 @@ public class MainActivity extends Activity {
                         this::append);
             }
 
+            String schedVal = getPref(K_AVC_SCHED, DEF_AVC_SCHED);
+            String schedArg = (schedVal == null || schedVal.isEmpty())
+                    ? "" : " --avc-schedule '" + schedVal.replace("'", "'\\''") + "'";
             String cmd = (ksu ? WORK + "/exp-ksu" : WORK + "/exp")
                     + " --spread " + getPref(K_SPRAY, DEF_SPRAY)
                     + " " + getPref(K_SPREAD, DEF_SPREAD)
                     + " --cpu " + getPref(K_CPU, DEF_CPU)
                     + " --patch-delay " + getPref(K_PATCH_DELAY, DEF_PATCH_DELAY)
                     + " --avc-mode " + getPref(K_AVC_MODE, DEF_AVC_MODE)
+                    + schedArg
                     + " --attempts " + getPref(K_ATTEMPTS, DEF_ATTEMPTS)
                     + (ksu ? " --syms " + SYMS_DEV : "");
             append("[*] exec: " + cmd);
