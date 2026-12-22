@@ -106,6 +106,8 @@ public class MainActivity extends Activity {
     private static final String DEF_AVC_MODE = "newest";
     private static final String K_ATTEMPTS = "attempts";
     private static final String DEF_ATTEMPTS = "4";
+    private static final String K_KSUD_MODE = "ksud_mode";
+    private static final String DEF_KSUD_MODE = "finit_module";
     private static final String K_AVC_SCHED = "avc_sched";
     private static final String DEF_AVC_SCHED = "";
     private static final String DEF_CPU = "0-7";
@@ -854,6 +856,19 @@ public class MainActivity extends Activity {
             @Override public void onNothingSelected(AdapterView<?> p) {}
         });
 
+        // --- ksud mode ---
+        TextView lKsud = new TextView(this);
+        lKsud.setText("ksud mode");
+        lay.addView(lKsud);
+        final String[] ksudOpts = {"finit_module", "late-load"};
+        final Spinner spKsud = new Spinner(this);
+        spKsud.setAdapter(new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item, ksudOpts));
+        lay.addView(spKsud);
+        String curKsud = getPref(K_KSUD_MODE, DEF_KSUD_MODE);
+        for (int i = 0; i < ksudOpts.length; i++)
+            if (ksudOpts[i].equals(curKsud)) { spKsud.setSelection(i); break; }
+
         new AlertDialog.Builder(this)
             .setTitle("Run params")
             .setView(lay)
@@ -904,6 +919,7 @@ public class MainActivity extends Activity {
                     att = (String) spAtt.getSelectedItem();
                 }
                 setPref(K_ATTEMPTS, att);
+                setPref(K_KSUD_MODE, (String) spKsud.getSelectedItem());
                 onGo.run();
             })
             .setNegativeButton("Cancel", null)
@@ -987,6 +1003,7 @@ public class MainActivity extends Activity {
                     + " --avc-mode " + getPref(K_AVC_MODE, DEF_AVC_MODE)
                     + schedArg
                     + " --attempts " + getPref(K_ATTEMPTS, DEF_ATTEMPTS)
+                    + " --ksud-mode " + getPref(K_KSUD_MODE, DEF_KSUD_MODE)
                     + (ksu ? " --syms " + SYMS_DEV : "");
             append("[*] exec: " + cmd);
             append("[!] If the device reboots or this log stops now, the run FAILED.");

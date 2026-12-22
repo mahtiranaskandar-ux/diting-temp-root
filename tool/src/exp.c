@@ -1909,6 +1909,7 @@ int main(int argc, char **argv) {
     long spray_n = 4096, spread_ms = 300;
     long patch_delay_ms = 30;
     long avc_mode = 0;   /* 0=newest, 1=allcand, 2=percan, 3=classic */
+    long ksud_mode = 0;  /* 0=finit_module, 1=late-load */
     long attempts = 4;
     int avc_sched[32];
     int avc_sched_n = 0;
@@ -1988,6 +1989,11 @@ int main(int argc, char **argv) {
         }
         else if (!strcmp(argv[i], "--attempts") && i + 1 < argc)
             attempts = atol(argv[++i]);
+        else if (!strcmp(argv[i], "--ksud-mode") && i + 1 < argc) {
+            char *m = argv[++i];
+            if (!strcmp(m, "finit_module")) ksud_mode = 0;
+            else if (!strcmp(m, "late-load")) ksud_mode = 1;
+        }
         else {
             usage(argv[0]);
             return 2;
@@ -2283,6 +2289,7 @@ int main(int argc, char **argv) {
     int avc_ok = 0;
 
 #ifndef DITING_NO_KSU
+    setenv("KSUD_MODE", ksud_mode ? "late-load" : "finit_module", 1);
     if (ksu_preprepare_module(slide, syms) != 0)
         printf("[-] module pre-patch failed\n");
 #endif

@@ -701,6 +701,7 @@ b_report:
 AVC_PARENT = r'''    int avc_ok = 0;
 
 #ifndef DITING_NO_KSU
+    setenv("KSUD_MODE", ksud_mode ? "late-load" : "finit_module", 1);
     if (ksu_preprepare_module(slide, syms) != 0)
         printf("[-] module pre-patch failed\n");
 #endif
@@ -1531,6 +1532,7 @@ def main():
     int cpu = 0;"""
     _am_new = """    long patch_delay_ms = 30;
     long avc_mode = 0;   /* 0=newest, 1=allcand, 2=percan, 3=classic */
+    long ksud_mode = 0;  /* 0=finit_module, 1=late-load */
     long attempts = 4;
     int avc_sched[32];
     int avc_sched_n = 0;
@@ -1581,7 +1583,12 @@ def main():
             }
         }
         else if (!strcmp(argv[i], "--attempts") && i + 1 < argc)
-            attempts = atol(argv[++i]);"""
+            attempts = atol(argv[++i]);
+        else if (!strcmp(argv[i], "--ksud-mode") && i + 1 < argc) {
+            char *m = argv[++i];
+            if (!strcmp(m, "finit_module")) ksud_mode = 0;
+            else if (!strcmp(m, "late-load")) ksud_mode = 1;
+        }"""
     if text.count(_am_parse_old) == 1:
         text = text.replace(_am_parse_old, _am_parse_new)
 
@@ -1748,15 +1755,30 @@ def main():
     if (ksu_grant_root() != 0)
         printf("[!] ksu: GRANT_ROOT failed\n");
 
-    /* 2. Run ksud install via su (in ksu domain with full capabilities). */
+    /* 2. Run ksud install or late-load depending on KSUD_MODE env. */
     {
-        static const char *const install2[] = {
-            KSU_KSud, "install", NULL
-        };
-        printf("[ksu] stage: %s install\n", KSU_KSud);
-        if (run_capture((char *const *)install2, out, sizeof out, 60000) != 0) {
-            printf("[!] ksu: install rc!=0: %s\n", out);
-            fails++;
+        const char *ksud_mode = getenv("KSUD_MODE");
+        int use_late = (ksud_mode && !strcmp(ksud_mode, "late-load"));
+
+        if (use_late) {
+            static const char *const late[] = {
+                KSU_KSud, "late-load", "--kmi", "android12-5.10",
+                "--allow-shell", NULL
+            };
+            printf("[ksu] stage: %s late-load\n", KSU_KSud);
+            if (run_capture((char *const *)late, out, sizeof out, 60000) != 0) {
+                printf("[!] ksu: late-load rc!=0: %s\n", out);
+                fails++;
+            }
+        } else {
+            static const char *const inst[] = {
+                KSU_KSud, "install", NULL
+            };
+            printf("[ksu] stage: %s install\n", KSU_KSud);
+            if (run_capture((char *const *)inst, out, sizeof out, 60000) != 0) {
+                printf("[!] ksu: install rc!=0: %s\n", out);
+                fails++;
+            }
         }
     }
     return fails;'''

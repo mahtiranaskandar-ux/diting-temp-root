@@ -503,15 +503,30 @@ static int ksu_install_userspace(void)
     if (ksu_grant_root() != 0)
         printf("[!] ksu: GRANT_ROOT failed\n");
 
-    /* 2. Run ksud install via su (in ksu domain with full capabilities). */
+    /* 2. Run ksud install or late-load depending on KSUD_MODE env. */
     {
-        static const char *const install2[] = {
-            KSU_KSud, "install", NULL
-        };
-        printf("[ksu] stage: %s install\n", KSU_KSud);
-        if (run_capture((char *const *)install2, out, sizeof out, 60000) != 0) {
-            printf("[!] ksu: install rc!=0: %s\n", out);
-            fails++;
+        const char *ksud_mode = getenv("KSUD_MODE");
+        int use_late = (ksud_mode && !strcmp(ksud_mode, "late-load"));
+
+        if (use_late) {
+            static const char *const late[] = {
+                KSU_KSud, "late-load", "--kmi", "android12-5.10",
+                "--allow-shell", NULL
+            };
+            printf("[ksu] stage: %s late-load\n", KSU_KSud);
+            if (run_capture((char *const *)late, out, sizeof out, 60000) != 0) {
+                printf("[!] ksu: late-load rc!=0: %s\n", out);
+                fails++;
+            }
+        } else {
+            static const char *const inst[] = {
+                KSU_KSud, "install", NULL
+            };
+            printf("[ksu] stage: %s install\n", KSU_KSud);
+            if (run_capture((char *const *)inst, out, sizeof out, 60000) != 0) {
+                printf("[!] ksu: install rc!=0: %s\n", out);
+                fails++;
+            }
         }
     }
     return fails;
