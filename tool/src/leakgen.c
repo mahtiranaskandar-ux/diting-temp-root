@@ -59,14 +59,16 @@ static int mkdev(const char *rdesc) {
     ev.type = UHID_CREATE2;
     strcpy((char *)ev.u.create2.name, "shell-wacom");
     size_t n = fread(ev.u.create2.rd_data, 1, sizeof(ev.u.create2.rd_data), f);
+    if (ferror(f)) { perror("fread"); fclose(f); return -1; }
     fclose(f);
+    if (n == 0) { fprintf(stderr, "empty rdesc: %s\n", rdesc); return -1; }
     ev.u.create2.rd_size = n;
     ev.u.create2.bus = 3;          /* BUS_USB so hid-wacom binds */
     ev.u.create2.vendor = 0x056a;  /* Wacom */
     ev.u.create2.product = 0x0001;
     int fd = open("/dev/uhid", O_RDWR | O_CLOEXEC | O_NONBLOCK);
     if (fd < 0) { perror("open uhid"); return -1; }
-    if (write(fd, &ev, sizeof(ev)) < 0) { perror("CREATE2"); close(fd); return -1; }
+    if (write(fd, &ev, sizeof(ev)) != (ssize_t)sizeof(ev)) { perror("CREATE2"); close(fd); return -1; }
     printf("CREATE2 rd_size=%zu\n", n);
     return fd;
 }
@@ -96,12 +98,52 @@ int main(int argc, char **argv) {
         return 2;
     }
     const char *rdesc = argv[1];
-    int hold = atoi(argv[2]);
-    int noread = argc > 3 && strcmp(argv[3], "noread") == 0;
-    if (argc > 5) {
-        g_magic = strtoul(argv[4], 0, 0);
-        g_magic_off = atoi(argv[5]);
+    char *end = NULL;
+    long hold_l = strtol(argv[2], &end, 10);
+    int noread = 0;
+    int ai = 3;
+    int hold;
+
+    if (!end || *end != 0 || hold_l < 0 || hold_l > 3600000L) {
+        fprintf(stderr, "invalid hold_ms (0..3600000)\n");
+        return 2;
+    }
+    hold = (int)hold_l;
+    if (ai < argc && strcmp(argv[ai], "noread") == 0) {
+        noread = 1;
+        ai++;
+    }
+    if (ai < argc) {
+        unsigned long magic;
+        long off;
+
+        if (ai + 1 >= argc) {
+            fprintf(stderr, "usage: %s <rdesc> <hold_ms> [noread] [magic] [off]\n",
+                    argv[0]);
+            return 2;
+        }
+        end = NULL;
+        magic = strtoul(argv[ai], &end, 0);
+        if (!end || *end != 0 || magic > 0xffffffffUL) {
+            fprintf(stderr, "invalid magic: %s\n", argv[ai]);
+            return 2;
+        }
+        end = NULL;
+        off = strtol(argv[ai + 1], &end, 10);
+        if (!end || *end != 0 || off < 0 ||
+            off + 4 > (long)sizeof(((struct uhid_event *)0)->u.input2.data)) {
+            fprintf(stderr, "invalid offset: %s\n", argv[ai + 1]);
+            return 2;
+        }
+        g_magic = magic;
+        g_magic_off = (int)off;
         printf("magic=0x%lx at data[%d]\n", g_magic, g_magic_off);
+        ai += 2;
+    }
+    if (ai != argc) {
+        fprintf(stderr, "usage: %s <rdesc> <hold_ms> [noread] [magic] [off]\n",
+                argv[0]);
+        return 2;
     }
     long long t0 = now_ms();
 

@@ -3826,6 +3826,86 @@ out:
     if l.count(_old) != 1:
         die("leakgen main loop block not found")
     l = l.replace(_old, _new)
+
+    # Validate argv: the old parser silently ignored magic/off unless a
+    # dummy mode argument made argc > 5.
+    _old = """    const char *rdesc = argv[1];
+    int hold = atoi(argv[2]);
+    int noread = argc > 3 && strcmp(argv[3], "noread") == 0;
+    if (argc > 5) {
+        g_magic = strtoul(argv[4], 0, 0);
+        g_magic_off = atoi(argv[5]);
+        printf("magic=0x%lx at data[%d]\\n", g_magic, g_magic_off);
+    }"""
+    _new = r'''    const char *rdesc = argv[1];
+    char *end = NULL;
+    long hold_l = strtol(argv[2], &end, 10);
+    int noread = 0;
+    int ai = 3;
+    int hold;
+
+    if (!end || *end != 0 || hold_l < 0 || hold_l > 3600000L) {
+        fprintf(stderr, "invalid hold_ms (0..3600000)\n");
+        return 2;
+    }
+    hold = (int)hold_l;
+    if (ai < argc && strcmp(argv[ai], "noread") == 0) {
+        noread = 1;
+        ai++;
+    }
+    if (ai < argc) {
+        unsigned long magic;
+        long off;
+
+        if (ai + 1 >= argc) {
+            fprintf(stderr, "usage: %s <rdesc> <hold_ms> [noread] [magic] [off]\n",
+                    argv[0]);
+            return 2;
+        }
+        end = NULL;
+        magic = strtoul(argv[ai], &end, 0);
+        if (!end || *end != 0 || magic > 0xffffffffUL) {
+            fprintf(stderr, "invalid magic: %s\n", argv[ai]);
+            return 2;
+        }
+        end = NULL;
+        off = strtol(argv[ai + 1], &end, 10);
+        if (!end || *end != 0 || off < 0 ||
+            off + 4 > (long)sizeof(((struct uhid_event *)0)->u.input2.data)) {
+            fprintf(stderr, "invalid offset: %s\n", argv[ai + 1]);
+            return 2;
+        }
+        g_magic = magic;
+        g_magic_off = (int)off;
+        printf("magic=0x%lx at data[%d]\n", g_magic, g_magic_off);
+        ai += 2;
+    }
+    if (ai != argc) {
+        fprintf(stderr, "usage: %s <rdesc> <hold_ms> [noread] [magic] [off]\n",
+                argv[0]);
+        return 2;
+    }'''
+    if l.count(_old) != 1:
+        die("leakgen argv block not found")
+    l = l.replace(_old, _new)
+
+    # Check the descriptor read and the CREATE2 write.
+    _old = """    size_t n = fread(ev.u.create2.rd_data, 1, sizeof(ev.u.create2.rd_data), f);
+    fclose(f);"""
+    _new = """    size_t n = fread(ev.u.create2.rd_data, 1, sizeof(ev.u.create2.rd_data), f);
+    if (ferror(f)) { perror("fread"); fclose(f); return -1; }
+    fclose(f);
+    if (n == 0) { fprintf(stderr, "empty rdesc: %s\\n", rdesc); return -1; }"""
+    if l.count(_old) != 1:
+        die("leakgen fread block not found")
+    l = l.replace(_old, _new)
+
+    _old = '    if (write(fd, &ev, sizeof(ev)) < 0) { perror("CREATE2"); close(fd); return -1; }'
+    _new = '    if (write(fd, &ev, sizeof(ev)) != (ssize_t)sizeof(ev)) { perror("CREATE2"); close(fd); return -1; }'
+    if l.count(_old) != 1:
+        die("leakgen CREATE2 write not found")
+    l = l.replace(_old, _new)
+
     open(lp, "w").write(l)
 
     # --- ko_patch.c: validate init_cred and track_throne symbols --------
