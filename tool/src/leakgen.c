@@ -36,6 +36,7 @@
 #include <fcntl.h>
 #include <linux/input.h>
 #include <linux/uhid.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -111,49 +112,101 @@ int main(int argc, char **argv) {
     long long t_ready = 0;
     struct uhid_event r, w;
 
+    int fail = 0;
+
     if (noread) {
         /* Reply without reading: report ids are a simple incrementing counter,
          * so ids 1..16 cover the probe request.  Queued events stay in outq[]
          * until a read() consumes them. */
-        for (int round = 0; round < 8; round++) {
+        for (int round = 0; round < 8 && !fail; round++) {
             for (unsigned id = 1; id <= 16; id++) {
                 memset(&w, 0, sizeof(w));
                 w.type = UHID_GET_REPORT_REPLY;
                 w.u.get_report_reply.id = id;
-                write(fd, &w, sizeof(w));
+                if (write(fd, &w, sizeof(w)) != sizeof(w)) {
+                    perror("write blind reply");
+                    fail = 1;
+                    break;
+                }
             }
             usleep(20000);
         }
-        printf("blind replies sent (queue kept resident)\n");
-        started = 1;
-        ready = 1;
-        t_ready = now_ms();
+        if (!fail) {
+            printf("blind replies sent (queue kept resident)\n");
+            started = 1;
+            ready = 1;
+            t_ready = now_ms();
+        }
     }
 
-    while (now_ms() - t0 < hold) {
-        int rn = noread ? -1 : read(fd, &r, sizeof(r));
-        if (rn > 0) {
-            drained = 0;
-            if (r.type == UHID_START) {
-                started = 1;
-                printf("START at +%lldms\n", now_ms() - t0);
-            } else if (r.type == UHID_GET_REPORT) {
-                memset(&w, 0, sizeof(w));
-                w.type = UHID_GET_REPORT_REPLY;
-                w.u.get_report_reply.id = r.u.get_report.id;
-                write(fd, &w, sizeof(w));
-            } else if (r.type == UHID_SET_REPORT) {
-                memset(&w, 0, sizeof(w));
-                w.type = UHID_SET_REPORT_REPLY;
-                w.u.set_report_reply.id = r.u.set_report.id;
-                write(fd, &w, sizeof(w));
-            }
-        } else if (!noread) {
-            if (started) drained++;
-            if (drained >= 2 && !ready) {
-                ready = 1;
-                t_ready = now_ms();
-                printf("queue drained at +%lldms\n", t_ready - t0);
+    while (!fail && now_ms() - t0 < hold) {
+        if (!noread) {
+            struct pollfd pfd;
+            int pr;
+
+            pfd.fd = fd;
+            pfd.events = POLLIN;
+            pfd.revents = 0;
+            pr = poll(&pfd, 1, 20);
+            if (pr < 0) {
+                if (errno != EINTR) {
+                    perror("poll uhid");
+                    fail = 1;
+                    break;
+                }
+            } else if (pr == 0) {
+                /* Empty poll window after START: queue is drained. */
+                if (started) drained++;
+                if (drained >= 2 && !ready) {
+                    ready = 1;
+                    t_ready = now_ms();
+                    printf("queue drained at +%lldms\n", t_ready - t0);
+                }
+            } else if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+                fprintf(stderr, "uhid poll error revents=%#x\n",
+                        pfd.revents);
+                fail = 1;
+                break;
+            } else if (pfd.revents & POLLIN) {
+                int rn = read(fd, &r, sizeof(r));
+
+                if (rn > 0) {
+                    drained = 0;
+                    if (r.type == UHID_START) {
+                        started = 1;
+                        printf("START at +%lldms\n", now_ms() - t0);
+                    } else if (r.type == UHID_GET_REPORT) {
+                        memset(&w, 0, sizeof(w));
+                        w.type = UHID_GET_REPORT_REPLY;
+                        w.u.get_report_reply.id = r.u.get_report.id;
+                        if (write(fd, &w, sizeof(w)) != sizeof(w)) {
+                            perror("write get_report_reply");
+                            fail = 1;
+                            break;
+                        }
+                    } else if (r.type == UHID_SET_REPORT) {
+                        memset(&w, 0, sizeof(w));
+                        w.type = UHID_SET_REPORT_REPLY;
+                        w.u.set_report_reply.id = r.u.set_report.id;
+                        if (write(fd, &w, sizeof(w)) != sizeof(w)) {
+                            perror("write set_report_reply");
+                            fail = 1;
+                            break;
+                        }
+                    }
+                } else if (rn < 0 && errno == EINTR) {
+                    /* retry */
+                } else if (rn == 0) {
+                    fprintf(stderr, "uhid read EOF\n");
+                    fail = 1;
+                    break;
+                } else if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                    /* Spurious readiness; EAGAIN is not queue-drained. */
+                } else {
+                    perror("read uhid");
+                    fail = 1;
+                    break;
+                }
             }
         }
         if (ready && sent < 6) {
@@ -165,8 +218,11 @@ int main(int argc, char **argv) {
     }
     memset(&w, 0, sizeof(w));
     w.type = UHID_DESTROY;
-    write(fd, &w, sizeof(w));
+    if (write(fd, &w, sizeof(w)) != sizeof(w)) {
+        perror("write destroy");
+        fail = 1;
+    }
     close(fd);
     printf("DONE\n");
-    return 0;
+    return fail ? 1 : 0;
 }

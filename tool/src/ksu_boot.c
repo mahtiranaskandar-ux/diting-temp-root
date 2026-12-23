@@ -239,22 +239,76 @@ static int set_ksu_label(const char *path)
 
 /* Fallback when pm is unusable from the current cred: locate the manager
  * APK directly under /data/app. */
+static int valid_pkg_name(const char *s)
+{
+    size_t n = strlen(s), label = 0;
+    int dot = 0;
+
+    if (n == 0 || n >= 128)
+        return 0;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+
+        if (c == '.') {
+            if (label == 0)
+                return 0;
+            label = 0;
+            dot = 1;
+            continue;
+        }
+        if (label == 0) {
+            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')))
+                return 0;
+        } else if (!((c >= 'a' && c <= 'z') ||
+                     (c >= 'A' && c <= 'Z') ||
+                     (c >= '0' && c <= '9') || c == '_')) {
+            return 0;
+        }
+        label++;
+    }
+    return dot && label > 0;
+}
+
 static int read_manager_pkg(char *out, size_t cap)
 {
-    FILE *f = fopen("/data/local/tmp/ksu-pkg.txt", "r");
-    if (!f) return -1;
-    if (!fgets(out, (int)cap, f)) { fclose(f); return -1; }
-    fclose(f);
-    size_t n = strlen(out);
-    while (n > 0 && (out[n-1] == '\n' || out[n-1] == '\r' || out[n-1] == ' '))
-        out[--n] = 0;
-    return n > 0 ? 0 : -1;
+    int f;
+    struct stat st;
+    ssize_t n;
+    size_t len;
+
+    if (cap < 2)
+        return -1;
+    f = open("/data/local/tmp/ksu-pkg.txt",
+             O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (f < 0)
+        return -1;
+    if (fstat(f, &st) != 0 || !S_ISREG(st.st_mode) ||
+        st.st_size < 0 || st.st_size >= (off_t)cap) {
+        close(f);
+        return -1;
+    }
+    n = read(f, out, cap - 1);
+    close(f);
+    if (n <= 0)
+        return -1;
+    out[n] = 0;
+    len = (size_t)n;
+    while (len > 0 && (out[len - 1] == '\n' ||
+                       out[len - 1] == '\r' ||
+                       out[len - 1] == ' ' || out[len - 1] == '\t'))
+        out[--len] = 0;
+    if (!valid_pkg_name(out)) {
+        printf("[-] ksu: ignoring invalid ksu-pkg.txt value\n");
+        out[0] = 0;
+        return -1;
+    }
+    return 0;
 }
 
 static int find_manager_apk(char *out, size_t cap)
 {
     char dyn[128] = "";
-    const char *pkgs[6];
+    const char *pkgs[8];
     size_t npkgs = 0;
     DIR *app;
     struct dirent *e;
@@ -265,7 +319,9 @@ static int find_manager_apk(char *out, size_t cap)
     pkgs[npkgs++] = "me.weishu.kernelsu";
     pkgs[npkgs++] = "com.derq31.kernelsu";
     pkgs[npkgs++] = "com.king.kernelsu";
-    pkgs[npkgs] = NULL;
+    pkgs[npkgs++] = "com.resukisu.resukisu";
+    pkgs[npkgs++] = "me.yuki.fina";
+    pkgs[npkgs++] = "com.sukisu.nova";
     app = opendir("/data/app");
 
     if (!app)
@@ -282,12 +338,10 @@ static int find_manager_apk(char *out, size_t cap)
         if (!d)
             continue;
         while ((c = readdir(d))) {
-            for (size_t i = 0; i < sizeof(pkgs) / sizeof(pkgs[0]); i++) {
+            for (size_t i = 0; i < npkgs; i++) {
                 size_t n;
                 char apk[600];
 
-                if (!pkgs[i])
-                    continue;
                 n = strlen(pkgs[i]);
                 if (strncmp(c->d_name, pkgs[i], n) != 0 ||
                     (c->d_name[n] != '-' && c->d_name[n] != 0))
@@ -314,18 +368,20 @@ static int ensure_ksud(void)
     char apk[512] = "", lib[600];
     char *slash;
 
-    if (file_size(KSU_KSud) > 0) {
-        (void)set_ksu_label(KSU_KSud);
-        return 0;
-    }
-    /* diting: run.sh pushes the official v3.3.1 libksud.so so the userspace
-     * can be installed even when no manager APK is present. */
+    /* diting: the app pushes the libksud.so matching the active manager.
+     * Refresh /data/adb/ksud from it first so switching managers cannot
+     * load the new kernelsu.ko with a stale userspace. */
     if (file_size(KSU_KSDSRC) > 0) {
         if (copy_file(KSU_KSDSRC, KSU_KSud, 0755) != 0) {
             printf("[-] ksu: cannot copy %s\n", KSU_KSDSRC);
             return -1;
         }
         return set_ksu_label(KSU_KSud);
+    }
+    if (file_size(KSU_KSud) > 0) {
+        if (set_ksu_label(KSU_KSud) != 0)
+            return -1;
+        return 0;
     }
     if (find_manager_apk(apk, sizeof apk) != 0) {
         printf("[-] ksu: no manager apk and no %s\n", KSU_KSud);
@@ -336,11 +392,29 @@ static int ensure_ksud(void)
     if (!slash)
         return -1;
     *slash = 0;
-    strncat(lib, "/lib/arm64-v8a/libksud.so",
-            sizeof lib - strlen(lib) - 1);
-    if (access(lib, R_OK) != 0) {
-        printf("[-] ksu: %s missing\n", lib);
-        return -1;
+    {
+        static const char *const rels[] = {
+            "/lib/arm64/libksud.so",
+            "/lib/arm64-v8a/libksud.so",
+        };
+        size_t blen = strlen(lib);
+        int found = 0;
+
+        for (size_t i = 0; i < sizeof(rels) / sizeof(rels[0]); i++) {
+            size_t rlen = strlen(rels[i]);
+
+            if (blen + rlen >= sizeof lib)
+                continue;
+            memcpy(lib + blen, rels[i], rlen + 1);
+            if (access(lib, R_OK) == 0) {
+                found = 1;
+                break;
+            }
+        }
+        if (!found) {
+            printf("[-] ksu: libksud.so missing under %s\n", lib);
+            return -1;
+        }
     }
     if (copy_file(lib, KSU_KSud, 0755) != 0) {
         printf("[-] ksu: cannot copy %s\n", lib);
@@ -427,6 +501,20 @@ int ksu_preprepare_module(unsigned long long slide, const char *syms_path)
     return 0;
 }
 
+static int restore_enforcing(const char *where)
+{
+    if (write_text_file("/sys/fs/selinux/enforce", "1") != 0) {
+        printf("[-] ksu: restore enforce write failed (%s) errno=%d\n",
+               where, errno);
+        return -1;
+    }
+    if (read_int_file("/sys/fs/selinux/enforce") != 1) {
+        printf("[-] ksu: enforce is not 1 after restore (%s)\n", where);
+        return -1;
+    }
+    return 0;
+}
+
 /* finit_module the module the parent patched for this boot. */
 static int ksu_load_module(void)
 {
@@ -449,17 +537,16 @@ static int ksu_load_module(void)
     {
         long rc = syscall(SYS_finit_module, fd, "allow_shell=1", 0);
         int fe = errno;
-        int enf;
+        int enf_err;
 
         close(fd);
         /* Close the window immediately, before any logging or
          * userspace work. */
-        write_text_file("/sys/fs/selinux/enforce", "1");
-        enf = read_int_file("/sys/fs/selinux/enforce");
+        enf_err = restore_enforcing("finit_module");
         printf("[ksu] finit_module=%ld errno=%d enforce=%d\n", rc, fe,
-               enf);
+               read_int_file("/sys/fs/selinux/enforce"));
         ksu_sync();
-        if (rc != 0)
+        if (rc != 0 || enf_err != 0)
             return -1;
     }
     return 0;
@@ -485,45 +572,88 @@ static int ksu_grant_root(void)
 /* Install the ksud userspace and enable shell su compatibility. */
 static int ksu_install_userspace(void)
 {
-    static const char *const install[] = { KSU_KSud, "install", NULL };
     char out[1024];
+    char kmi[32] = "android12-5.10";
+    char rel[128] = "";
     int fails = 0;
 
-    (void)mkdir("/data/adb/ksu", 0700);
-    (void)mkdir("/data/adb/ksu/bin", 0700);
-    (void)mkdir("/data/adb/modules", 0700);
+    if (mkdir("/data/adb/ksu", 0700) != 0 && errno != EEXIST) {
+        printf("[!] ksu: mkdir /data/adb/ksu failed: %s\n",
+               strerror(errno));
+        fails++;
+    }
+    if (mkdir("/data/adb/ksu/bin", 0700) != 0 && errno != EEXIST) {
+        printf("[!] ksu: mkdir /data/adb/ksu/bin failed: %s\n",
+               strerror(errno));
+        fails++;
+    }
+    if (mkdir("/data/adb/modules", 0700) != 0 && errno != EEXIST) {
+        printf("[!] ksu: mkdir /data/adb/modules failed: %s\n",
+               strerror(errno));
+        fails++;
+    }
     if (ensure_ksud() != 0)
         return -1;
-    (void)chmod(KSU_KSud, 0755);
-    (void)unlink("/data/adb/ksu/bin/su");
-    (void)unlink("/data/adb/ksu/bin/ksud");
-    (void)symlink(KSU_KSud, "/data/adb/ksu/bin/su");
-    (void)symlink(KSU_KSud, "/data/adb/ksu/bin/ksud");
-    /* 1. GRANT_ROOT first — enables su in ksu domain. */
-    if (ksu_grant_root() != 0)
+    if (chmod(KSU_KSud, 0755) != 0) {
+        printf("[!] ksu: chmod %s failed: %s\n", KSU_KSud,
+               strerror(errno));
+        fails++;
+    }
+    if (unlink("/data/adb/ksu/bin/su") != 0 && errno != ENOENT) {
+        printf("[!] ksu: unlink su failed: %s\n", strerror(errno));
+        fails++;
+    }
+    if (unlink("/data/adb/ksu/bin/ksud") != 0 && errno != ENOENT) {
+        printf("[!] ksu: unlink ksud link failed: %s\n", strerror(errno));
+        fails++;
+    }
+    if (symlink(KSU_KSud, "/data/adb/ksu/bin/su") != 0) {
+        printf("[!] ksu: symlink su failed: %s\n", strerror(errno));
+        fails++;
+    }
+    if (symlink(KSU_KSud, "/data/adb/ksu/bin/ksud") != 0) {
+        printf("[!] ksu: symlink ksud failed: %s\n", strerror(errno));
+        fails++;
+    }
+    if (ksu_grant_root() != 0) {
         printf("[!] ksu: GRANT_ROOT failed\n");
+        fails++;
+    }
 
-    /* 2. Run ksud install or late-load depending on KSUD_MODE env. */
+    kernel_release(rel, sizeof rel);
+    {
+        const char *ap = strstr(rel, "-android");
+        const char *dot = strchr(rel, '.');
+
+        if (ap && dot) {
+            snprintf(kmi, sizeof kmi, "android%d-%d.%d", atoi(ap + 8),
+                     atoi(rel), atoi(dot + 1));
+        } else {
+            printf("[!] ksu: cannot derive KMI from %s, using %s\n",
+                   rel, kmi);
+        }
+    }
+
     {
         const char *ksud_mode = getenv("KSUD_MODE");
         int use_late = (ksud_mode && !strcmp(ksud_mode, "late-load"));
 
         if (use_late) {
-            static const char *const late[] = {
-                KSU_KSud, "late-load", "--kmi", "android12-5.10",
-                "--allow-shell", NULL
+            char *late[] = {
+                (char *)KSU_KSud, (char *)"late-load", (char *)"--kmi",
+                kmi, (char *)"--allow-shell", NULL
             };
-            printf("[ksu] stage: %s late-load\n", KSU_KSud);
-            if (run_capture((char *const *)late, out, sizeof out, 60000) != 0) {
+            printf("[ksu] stage: %s late-load --kmi %s\n", KSU_KSud, kmi);
+            if (run_capture(late, out, sizeof out, 60000) != 0) {
                 printf("[!] ksu: late-load rc!=0: %s\n", out);
                 fails++;
             }
         } else {
-            static const char *const inst[] = {
-                KSU_KSud, "install", NULL
+            char *inst[] = {
+                (char *)KSU_KSud, (char *)"install", NULL
             };
             printf("[ksu] stage: %s install\n", KSU_KSud);
-            if (run_capture((char *const *)inst, out, sizeof out, 60000) != 0) {
+            if (run_capture(inst, out, sizeof out, 60000) != 0) {
                 printf("[!] ksu: install rc!=0: %s\n", out);
                 fails++;
             }
@@ -546,23 +676,26 @@ int ksu_boot_inline(unsigned long long slide, const char *syms_path)
     if (!module_live()) {
         if (ksu_load_module() != 0 || !module_live()) {
             printf("[-] ksu: module load failed\n");
-            write_text_file("/sys/fs/selinux/enforce", "1");
+            (void)restore_enforcing("load-failed");
             printf("[ksu] enforcing restored: %d\n",
                    read_int_file("/sys/fs/selinux/enforce"));
             return -1;
         }
+        if (restore_enforcing("after finit_module") != 0)
+            return -1;
         /* The permissive window only has to cover finit_module; the
          * remaining steps are kernel ioctls plus the ksu domain. */
-        write_text_file("/sys/fs/selinux/enforce", "1");
         printf("[ksu] enforcing restored after finit_module: %d\n",
                read_int_file("/sys/fs/selinux/enforce"));
     } else {
         printf("[ksu] kernelsu already live, skipping finit_module\n");
-        write_text_file("/sys/fs/selinux/enforce", "1");
+        if (restore_enforcing("already-live") != 0)
+            return -1;
     }
     printf("[ksu] module live\n");
     fails = ksu_install_userspace();
-    write_text_file("/sys/fs/selinux/enforce", "1");
+    if (restore_enforcing("userspace") != 0)
+        return -1;
     printf("[ksu] userspace failures=%d module=%d enforce=%d\n", fails,
            module_live(), read_int_file("/sys/fs/selinux/enforce"));
     return fails == 0 ? 0 : -1;

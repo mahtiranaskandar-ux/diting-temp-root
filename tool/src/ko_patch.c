@@ -23,7 +23,14 @@
 #include <string.h>
 #include <unistd.h>
 
+#define SHN_UNDEF 0
+#define SHN_LORESERVE 0xFF00
 #define SHN_ABS 0xFFF1
+#define STB_GLOBAL 1
+#define STB_WEAK 2
+#define STT_NOTYPE 0
+#define STT_OBJECT 1
+#define STT_FUNC 2
 #define SHT_NOBITS 8
 #define SHT_RELA 4
 
@@ -472,14 +479,31 @@ static int patch_track_throne(uint8_t **pdata, size_t *plen,
 
         if (!sn)
             continue;
-        if (!strcmp(sn, "track_throne")) {
-            track_idx = (int)i;
-            track_val = rd64(e + 8);
-            track_size = rd64(e + 16);
-        } else if (!strcmp(sn, "ksu_cred")) {
-            ksu_idx = (int)i;
-        } else if (!strcmp(sn, "init_cred")) {
-            already = 1;
+        {
+            unsigned char info = e[4];
+            unsigned char type = info & 0xfu;
+            unsigned char bind = info >> 4;
+            uint16_t shndx = rd16(e + 6);
+
+            if (!strcmp(sn, "track_throne")) {
+                if (shndx == (uint16_t)text_i && type == STT_FUNC &&
+                    (bind == STB_GLOBAL || bind == STB_WEAK)) {
+                    track_idx = (int)i;
+                    track_val = rd64(e + 8);
+                    track_size = rd64(e + 16);
+                }
+            } else if (!strcmp(sn, "ksu_cred")) {
+                if (shndx == SHN_UNDEF)
+                    ksu_idx = (int)i;
+            } else if (!strcmp(sn, "init_cred")) {
+                /* Only a defined, externally-visible data symbol is a
+                 * usable replacement target; an unresolved init_cred
+                 * entry must not skip the track_throne rewrite. */
+                if (shndx != SHN_UNDEF && shndx < SHN_LORESERVE &&
+                    (type == STT_OBJECT || type == STT_NOTYPE) &&
+                    (bind == STB_GLOBAL || bind == STB_WEAK))
+                    already = 1;
+            }
         }
     }
     if (already) {
