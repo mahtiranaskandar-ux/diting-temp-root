@@ -21,7 +21,6 @@ import hashlib
 import os
 import re
 import subprocess
-import sys
 import zipfile
 from pathlib import Path
 
@@ -102,7 +101,7 @@ def parse_kallsyms(path: Path):
     for line in path.read_text().splitlines():
         parts = line.split()
         if len(parts) >= 3:
-            addr, typ, name = parts[0], parts[1], " ".join(parts[2:])
+            addr, _, name = parts[0], parts[1], " ".join(parts[2:])
             syms[name] = addr
     return syms
 
