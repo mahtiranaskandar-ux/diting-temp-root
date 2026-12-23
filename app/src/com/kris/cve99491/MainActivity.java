@@ -818,10 +818,10 @@ public class MainActivity extends Activity {
 
         // --- AVC hybrid schedule (overrides AVC mode if non-empty) ---
         TextView lSched = new TextView(this);
-        lSched.setText("AVC hybrid (e.g. newest:2,allcand:2)");
+        lSched.setText("AVC hybrid (mode:count:delay, e.g. newest:2:30,allcand:2:20)");
         lay.addView(lSched);
         final EditText eSched = new EditText(this);
-        eSched.setHint("newest:2,percan:2  (empty = use AVC mode)");
+        eSched.setHint("newest:2:30,percan:2:20  (empty = use AVC mode)");
         eSched.setInputType(InputType.TYPE_CLASS_TEXT);
         eSched.setText(getPref(K_AVC_SCHED, DEF_AVC_SCHED));
         lay.addView(eSched);
