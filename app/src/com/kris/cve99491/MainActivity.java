@@ -40,6 +40,8 @@ import java.util.concurrent.Executors;
 
 import android.widget.Spinner;
 import android.widget.ArrayAdapter;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import rikka.shizuku.Shizuku;
 
 /**
@@ -493,6 +495,7 @@ public class MainActivity extends Activity {
         boolean enforcing;
         boolean ksuLoaded;
         String raw = "";
+        String error = "";
     }
 
     private static String section(String raw, String key) {
@@ -700,6 +703,95 @@ public class MainActivity extends Activity {
 
     private void setPref(String k, String v) {
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(k, v).apply();
+    }
+
+    private static boolean isNumericInRange(String s, long min, long max) {
+        if (s == null) return false;
+        String t = s.trim();
+        if (t.isEmpty() || !t.matches("[0-9]+")) return false;
+        try {
+            long v = Long.parseLong(t);
+            return v >= min && v <= max;
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
+
+    private static boolean validCpuSpec(String s) {
+        if (s == null) return false;
+        String t = s.trim();
+        if (t.isEmpty() || t.length() > 64) return false;
+        String[] parts = t.split(",", -1);
+        int mask = 0;
+        for (String p : parts) {
+            if (p.isEmpty()) return false;
+            int dash = p.indexOf('-');
+            try {
+                if (dash >= 0) {
+                    if (p.indexOf('-', dash + 1) >= 0) return false;
+                    String sa = p.substring(0, dash);
+                    String sb = p.substring(dash + 1);
+                    if (!sa.matches("[0-9]+") || !sb.matches("[0-9]+")) return false;
+                    int a = Integer.parseInt(sa);
+                    int b = Integer.parseInt(sb);
+                    if (a < 0 || b > 7 || a > b) return false;
+                    for (int c = a; c <= b; c++) mask |= 1 << c;
+                } else {
+                    if (!p.matches("[0-9]+")) return false;
+                    int a = Integer.parseInt(p);
+                    if (a < 0 || a > 7) return false;
+                    mask |= 1 << a;
+                }
+            } catch (NumberFormatException e) {
+                return false;
+            }
+        }
+        return mask != 0;
+    }
+
+    private static boolean validAvcMode(String s) {
+        return "newest".equals(s) || "allcand".equals(s)
+                || "percan".equals(s) || "classic".equals(s);
+    }
+
+    private static boolean validKsudMode(String s) {
+        return "finit_module".equals(s) || "late-load".equals(s);
+    }
+
+    private static boolean validAvcSchedule(String s) {
+        if (s == null) return false;
+        if (s.isEmpty()) return true;
+        int total = 0;
+        String[] parts = s.split(",", -1);
+        for (String p : parts) {
+            String[] toks = p.split(":", -1);
+            if (toks.length < 2 || toks.length > 3) return false;
+            if (!validAvcMode(toks[0])) return false;
+            if (!isNumericInRange(toks[1], 1, 32)) return false;
+            if (toks.length == 3 && !isNumericInRange(toks[2], 1, 500)) return false;
+            total += Integer.parseInt(toks[1].trim());
+            if (total > 32) return false;
+        }
+        return total > 0;
+    }
+
+    private static boolean validPkgName(String s) {
+        return s != null && s.matches("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+");
+    }
+
+    private static String validateRunParams(String cpu, String spray, String spread,
+            String delay, String avcMode, String sched, String attempts, String ksudMode) {
+        if (!validCpuSpec(cpu)) return "CPU spec must look like 0, 0-7, 4-7 or 0,2 (CPUs 0-7).";
+        if (!isNumericInRange(spray, 1, 65536)) return "Spray count must be 1..65536.";
+        if (!isNumericInRange(spread, 1, 60000)) return "Spread ms must be 1..60000.";
+        if (!isNumericInRange(delay, 5, 500)) return "Patch delay must be 5..500 ms.";
+        if (!validAvcMode(avcMode)) return "Invalid AVC mode.";
+        if (!validAvcSchedule(sched)) {
+            return "Invalid AVC hybrid schedule (rounds 1..32, delay 1..500, max 32 total rounds).";
+        }
+        if (!isNumericInRange(attempts, 1, 64)) return "Attempts must be 1..64.";
+        if (!validKsudMode(ksudMode)) return "Invalid ksud mode.";
+        return null;
     }
 
     private void promptRunParams(final Runnable onGo) {
@@ -940,14 +1032,13 @@ public class MainActivity extends Activity {
                     cpu = eCpu.getText().toString().trim();
                     if (cpu.isEmpty()) cpu = DEF_CPU;
                 } else {
-                    cpu = (String) spCpu.getSelectedItem();
+                    cpu = ((String) spCpu.getSelectedItem()).trim();
                 }
-                setPref(K_CPU, cpu);
 
                 String spray, spread;
                 if (spSpray.getSelectedItemPosition() == sprayOpts.length - 1) {
                     String custom = eSpray.getText().toString().trim();
-                    String[] parts = custom.split("/");
+                    String[] parts = custom.split("/", -1);
                     if (parts.length == 2) {
                         spray = parts[0].trim();
                         spread = parts[1].trim();
@@ -957,21 +1048,18 @@ public class MainActivity extends Activity {
                     }
                 } else {
                     String pair = (String) spSpray.getSelectedItem();
-                    String[] parts = pair.split(" / ");
-                    spray = parts[0];
-                    spread = parts[1];
+                    String[] parts = pair.split("/", -1);
+                    spray = parts[0].trim();
+                    spread = parts[1].trim();
                 }
-                setPref(K_SPRAY, spray);
-                setPref(K_SPREAD, spread);
                 String delay;
                 if (spDelay.getSelectedItemPosition() == delayOpts.length - 1) {
                     delay = eDelay.getText().toString().trim();
                     if (delay.isEmpty()) delay = DEF_PATCH_DELAY;
                 } else {
-                    delay = (String) spDelay.getSelectedItem();
+                    delay = ((String) spDelay.getSelectedItem()).trim();
                 }
-                setPref(K_PATCH_DELAY, delay);
-                setPref(K_AVC_MODE, (String) spAvc.getSelectedItem());
+                String avcMode = (String) spAvc.getSelectedItem();
                 int hPos = spHybStages.getSelectedItemPosition();
                 int hStages = (hPos == 0) ? 0 : hPos + 1;
                 StringBuilder hb = new StringBuilder();
@@ -986,16 +1074,35 @@ public class MainActivity extends Activity {
                         hb.append(hm).append(':').append(hr).append(':').append(hd);
                     }
                 }
-                setPref(K_AVC_SCHED, hb.toString());
+                String sched = hb.toString();
                 String att;
                 if (spAtt.getSelectedItemPosition() == attOpts.length - 1) {
                     att = eAtt.getText().toString().trim();
                     if (att.isEmpty()) att = DEF_ATTEMPTS;
                 } else {
-                    att = (String) spAtt.getSelectedItem();
+                    att = ((String) spAtt.getSelectedItem()).trim();
                 }
+                String ksudMode = (String) spKsud.getSelectedItem();
+
+                String err = validateRunParams(cpu, spray, spread, delay,
+                        avcMode, sched, att, ksudMode);
+                if (err != null) {
+                    new AlertDialog.Builder(MainActivity.this)
+                            .setTitle("Invalid run params")
+                            .setMessage(err)
+                            .setPositiveButton("OK", null)
+                            .show();
+                    return;
+                }
+
+                setPref(K_CPU, cpu);
+                setPref(K_SPRAY, spray);
+                setPref(K_SPREAD, spread);
+                setPref(K_PATCH_DELAY, delay);
+                setPref(K_AVC_MODE, avcMode);
+                setPref(K_AVC_SCHED, sched);
                 setPref(K_ATTEMPTS, att);
-                setPref(K_KSUD_MODE, (String) spKsud.getSelectedItem());
+                setPref(K_KSUD_MODE, ksudMode);
                 onGo.run();
             })
             .setNegativeButton("Cancel", null)
@@ -1027,7 +1134,25 @@ public class MainActivity extends Activity {
 
     private void doRoot(boolean ksu) {
         append("========== " + (ksu ? "Root + KernelSU" : "Root (non-KSU)") + " ==========");
+        lastProofDump = "";
         writeMarker("STARTED " + now() + " mode=" + (ksu ? "ksu" : "exp"));
+
+        String spray = getPref(K_SPRAY, DEF_SPRAY).trim();
+        String spread = getPref(K_SPREAD, DEF_SPREAD).trim();
+        String cpu = getPref(K_CPU, DEF_CPU).trim();
+        String delay = getPref(K_PATCH_DELAY, DEF_PATCH_DELAY).trim();
+        String avcMode = getPref(K_AVC_MODE, DEF_AVC_MODE).trim();
+        String sched = getPref(K_AVC_SCHED, DEF_AVC_SCHED).trim();
+        String attempts = getPref(K_ATTEMPTS, DEF_ATTEMPTS).trim();
+        String ksudMode = getPref(K_KSUD_MODE, DEF_KSUD_MODE).trim();
+        String paramErr = validateRunParams(cpu, spray, spread, delay,
+                avcMode, sched, attempts, ksudMode);
+        if (paramErr != null) {
+            append("[-] Invalid stored run params: " + paramErr);
+            append("[!] Open a root button and re-enter valid Run params.");
+            writeMarker("DONE invalid-params " + now());
+            return;
+        }
 
         Preflight pf = preflight(ksu);
         if (!pf.ok) {
@@ -1051,42 +1176,55 @@ public class MainActivity extends Activity {
                 ShizukuShell.pushAsset(getAssets(), "managers/" + managerDirName() + "/kernelsu.ko", KO_DEV, 0644, this::append);
                 ShizukuShell.pushAsset(getAssets(), "ko-syms-5.10.246-diting.txt",
                         SYMS_DEV, 0644, this::append);
-                // اكتب اسم حزمة المدير ليقرأه ksu_boot.c
-                try {
-                    java.io.File pkgFile = new java.io.File("/data/local/tmp/ksu-pkg.txt");
-                    pkgFile.setReadable(true, false);
-                    java.io.FileWriter fw = new java.io.FileWriter(pkgFile);
-                    fw.write(managerPackage());
-                    fw.close();
-                } catch (Throwable ignored) {}
                 MgrInfo mi = selectedManagerInfo();
-                    if (mi == null || mi.packageName == null) throw new java.io.IOException("no selected manager info");
-                    if (!isPkgInstalled(mi.packageName)) throw new java.io.IOException(mi.packageName + " not installed");
-                    extractLibksud(mi.packageName);
+                if (mi == null || mi.packageName == null)
+                    throw new java.io.IOException("no selected manager info");
+                if (!isPkgInstalled(mi.packageName))
+                    throw new java.io.IOException(mi.packageName + " not installed");
+                if (!validPkgName(mi.packageName))
+                    throw new java.io.IOException("invalid manager package name: "
+                            + mi.packageName);
+                // Pass the selected manager package to ksu_boot.c through
+                // the shell user (untrusted_app cannot write /data/local/tmp).
+                ShizukuShell.pushBytes((mi.packageName + "\n").getBytes(StandardCharsets.UTF_8),
+                        "/data/local/tmp/ksu-pkg.txt", 0644, this::append);
+                extractLibksud(mi.packageName);
             } else {
                 ShizukuShell.pushAsset(getAssets(), "exp", WORK + "/exp", 0755,
                         this::append);
             }
 
-            String schedVal = getPref(K_AVC_SCHED, DEF_AVC_SCHED);
-            String schedArg = (schedVal == null || schedVal.isEmpty())
-                    ? "" : " --avc-schedule '" + schedVal.replace("'", "'\\''") + "'";
-            String cmd = (ksu ? WORK + "/exp-ksu" : WORK + "/exp")
-                    + " --spread " + getPref(K_SPRAY, DEF_SPRAY)
-                    + " " + getPref(K_SPREAD, DEF_SPREAD)
-                    + " --cpu " + getPref(K_CPU, DEF_CPU)
-                    + " --patch-delay " + getPref(K_PATCH_DELAY, DEF_PATCH_DELAY)
-                    + " --avc-mode " + getPref(K_AVC_MODE, DEF_AVC_MODE)
-                    + schedArg
-                    + " --attempts " + getPref(K_ATTEMPTS, DEF_ATTEMPTS)
-                    + " --ksud-mode " + getPref(K_KSUD_MODE, DEF_KSUD_MODE)
-                    + (ksu ? " --syms " + SYMS_DEV : "");
-            append("[*] exec: " + cmd);
+            // Pass argv directly (no sh -c) so stored UI values cannot be
+            // interpreted as shell syntax.
+            java.util.ArrayList<String> argv = new java.util.ArrayList<>();
+            argv.add(ksu ? WORK + "/exp-ksu" : WORK + "/exp");
+            argv.add("--spread");
+            argv.add(spray);
+            argv.add(spread);
+            argv.add("--cpu");
+            argv.add(cpu);
+            argv.add("--patch-delay");
+            argv.add(delay);
+            argv.add("--avc-mode");
+            argv.add(avcMode);
+            if (!sched.isEmpty()) {
+                argv.add("--avc-schedule");
+                argv.add(sched);
+            }
+            argv.add("--attempts");
+            argv.add(attempts);
+            argv.add("--ksud-mode");
+            argv.add(ksudMode);
+            if (ksu) {
+                argv.add("--syms");
+                argv.add(SYMS_DEV);
+            }
+            String[] cmdArgv = argv.toArray(new String[0]);
+            append("[*] exec: " + join(java.util.Arrays.asList(cmdArgv), " "));
             append("[!] If the device reboots or this log stops now, the run FAILED.");
             long timeout = ksu ? 330000L : 270000L;
             ShizukuShell.Result r = ShizukuShell.exec(
-                    new String[]{"/system/bin/sh", "-c", cmd},
-                    WORK, null, timeout, this::append);
+                    cmdArgv, WORK, null, timeout, this::append);
 
             if (r.channelDead) {
                 saveLastOutput(r.all());
@@ -1110,8 +1248,9 @@ public class MainActivity extends Activity {
 
             if (!post.reachable) {
                 saveLastOutput(lastProofDump);
-                append("[X] Cannot reach the shell after the run. This run FAILED;"
-                        + " reboot and verify a clean boot.");
+                append("[X] Cannot reach the shell after the run"
+                        + (post.error.isEmpty() ? "" : " (" + post.error + ")")
+                        + ". This run FAILED; reboot and verify a clean boot.");
                 writeMarker("DONE unreachable " + now());
                 return;
             }
@@ -1188,9 +1327,12 @@ public class MainActivity extends Activity {
                         + "echo '###mod'; grep -i kernelsu /proc/modules 2>/dev/null || true",
                 20000, null);
         ps.raw = r.stdout;
-        if (r.channelDead || r.timedOut) {
+        if (r.channelDead || r.timedOut || r.code != 0) {
             ps.reachable = false;
-            append("[X] post-state query failed: " + (r.error.isEmpty() ? "timeout" : r.error));
+            ps.error = "channelDead=" + r.channelDead + " timedOut=" + r.timedOut
+                    + " code=" + r.code + " error=" + r.error
+                    + " stderr=" + r.stderr.trim();
+            append("[X] post-state query failed: " + ps.error);
             return ps;
         }
         ps.reachable = true;
@@ -1212,6 +1354,11 @@ public class MainActivity extends Activity {
                             + "echo \"###file $f\"; cat \"$f\" 2>/dev/null || echo '(missing)'; done; "
                             + "echo '###srvlog'; tail -n 40 /data/local/tmp/cve99491.srv.log 2>/dev/null || true",
                     30000, null);
+            if (r.channelDead || r.timedOut || r.code != 0) {
+                append("[!] proof dump command issue: channelDead=" + r.channelDead
+                        + " timedOut=" + r.timedOut + " code=" + r.code
+                        + " error=" + r.error + " stderr=" + r.stderr.trim());
+            }
             lastProofDump = r.stdout;
             append("---- proof files ----");
             for (String line : r.stdout.split("\n")) {
@@ -1230,8 +1377,11 @@ public class MainActivity extends Activity {
         }
         String id = runRootCommand("/system/bin/id");
         String enf = runRootCommand("/system/bin/getenforce");
-        boolean root = id.contains("uid=0(root)");
-        boolean enforcing = enf.trim().contains("Enforcing");
+        boolean root = firstLine(id).contains("uid=0(root)");
+        boolean enforcing = false;
+        for (String line : enf.split("\n")) {
+            if (line.trim().equals("Enforcing")) { enforcing = true; break; }
+        }
         if (root && enforcing) {
             append("[+] rootcmd proof: uid 0 in shell domain, SELinux Enforcing.");
         } else {
@@ -1242,24 +1392,39 @@ public class MainActivity extends Activity {
     }
 
     private boolean doKsuProof() {
+        String suId = "su -c '/system/bin/id -u' 2>&1 "
+                + "|| PATH=/data/adb/ksu/bin:$PATH su -c '/system/bin/id -u' 2>&1 "
+                + "|| /data/adb/ksu/bin/su -c '/system/bin/id -u' 2>&1";
+        String suEnf = "su -c '/system/bin/getenforce' 2>&1 "
+                + "|| PATH=/data/adb/ksu/bin:$PATH su -c '/system/bin/getenforce' 2>&1 "
+                + "|| /data/adb/ksu/bin/su -c '/system/bin/getenforce' 2>&1";
         ShizukuShell.Result r = ShizukuShell.sh(
                 "echo '###mod'; grep -i kernelsu /proc/modules 2>/dev/null || echo none; "
                         + "echo '###ksud'; ls -l /data/adb/ksud 2>&1; "
-                        + "echo '###su'; su -c id 2>&1 || PATH=/data/adb/ksu/bin:$PATH su -c id 2>&1 "
-                        + "|| /data/adb/ksu/bin/su -c id 2>&1; "
-                        + "echo '###suenf'; su -c getenforce 2>&1 "
-                        + "|| PATH=/data/adb/ksu/bin:$PATH su -c getenforce 2>&1 "
-                        + "|| /data/adb/ksu/bin/su -c getenforce 2>&1",
+                        + "echo '###suid'; " + suId + "; "
+                        + "echo '###suenf'; " + suEnf,
                 60000, null);
         append("---- KernelSU proof ----");
         for (String line : r.stdout.split("\n")) {
             if (!line.trim().isEmpty()) append("  " + line);
         }
         if (!r.stderr.trim().isEmpty()) append("  stderr: " + r.stderr.trim());
-        boolean root = section(r.stdout, "su").contains("uid=0(root)");
-        boolean enforcing = section(r.stdout, "suenf").trim().contains("Enforcing");
+        if (r.channelDead || r.timedOut || r.code != 0) {
+            append("[X] KernelSU proof command failed: channelDead=" + r.channelDead
+                    + " timedOut=" + r.timedOut + " code=" + r.code
+                    + " error=" + r.error + " stderr=" + r.stderr.trim());
+            return false;
+        }
+        boolean root = false;
+        for (String line : section(r.stdout, "suid").split("\n")) {
+            if (line.trim().equals("0")) { root = true; break; }
+        }
+        boolean enforcing = false;
+        for (String line : section(r.stdout, "suenf").split("\n")) {
+            if (line.trim().equals("Enforcing")) { enforcing = true; break; }
+        }
         boolean module = section(r.stdout, "mod").toLowerCase(Locale.US).contains("kernelsu");
-        append("[*] su_proof=" + root + " su_enforce=" + enforcing
+        append("[*] su_uid0=" + root + " su_enforce=" + enforcing
                 + " module_loaded=" + module);
         return root && enforcing && module;
     }
@@ -1269,17 +1434,55 @@ public class MainActivity extends Activity {
         for (MgrInfo m : readManagersFromManifest()) if (selectedManager.equals(m.name)) return m;
         return null;
     }
+
+    private static String normalizeVersion(String v) {
+        if (v == null) return "";
+        String t = v.trim();
+        if (t.startsWith("v") || t.startsWith("V")) t = t.substring(1);
+        return t;
+    }
+
     private void extractLibksud(String pkg) throws Exception {
-        android.content.pm.ApplicationInfo ai = getPackageManager().getApplicationInfo(pkg, 0);
-        String apk = ai.sourceDir;
+        android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(pkg, 0);
+        String apk = pi.applicationInfo != null ? pi.applicationInfo.sourceDir : null;
         if (apk == null) throw new java.io.IOException("no sourceDir for " + pkg);
-        String script = "A='" + apk + "'; D=" + LIBKSUD_DEV + "; rm -f $D; "
-            + "unzip -p \"$A\" lib/arm64-v8a/libksud.so > $D 2>/dev/null; "
-            + "if [ ! -s $D ]; then rm -f $D; for E in $(unzip -l \"$A\" 2>/dev/null | grep -o 'lib/arm64-v8a/[^ ]*\\.so'); do "
-            + "unzip -p \"$A\" \"$E\" > $D 2>/dev/null; grep -q late-load $D && break; rm -f $D; done; fi; "
-            + "if [ -s $D ]; then chmod 644 $D; echo EXTRACTED_OK; else echo EXTRACTED_FAIL; exit 1; fi";
-        ShizukuShell.Result r = ShizukuShell.sh(script, 60000, this::append);
-        if (r.code != 0) throw new java.io.IOException("libksud extract failed rc=" + r.code);
+        String installedVer = pi.versionName == null ? "" : pi.versionName.trim();
+        MgrInfo mi = selectedManagerInfo();
+        String expectedVer = (mi != null && mi.version != null) ? mi.version.trim() : "";
+        if (!expectedVer.isEmpty() && !installedVer.isEmpty()
+                && !normalizeVersion(expectedVer).equals(normalizeVersion(installedVer))) {
+            append("[!] manager version mismatch: manifest=" + expectedVer
+                    + " installed=" + installedVer + " (" + pkg + ")");
+            throw new java.io.IOException("manager " + pkg + " version " + installedVer
+                    + " does not match bundled kernelsu.ko version " + expectedVer
+                    + "; install the matching manager or rebuild assets");
+        }
+        byte[] lib = null;
+        String entryName = null;
+        String[] candidates = {"lib/arm64-v8a/libksud.so", "lib/arm64/libksud.so"};
+        try (java.util.zip.ZipFile zf = new java.util.zip.ZipFile(apk)) {
+            for (String cand : candidates) {
+                java.util.zip.ZipEntry e = zf.getEntry(cand);
+                if (e == null || e.isDirectory()) continue;
+                try (java.io.InputStream in = zf.getInputStream(e)) {
+                    ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = in.read(buf)) != -1) bos.write(buf, 0, n);
+                    byte[] data = bos.toByteArray();
+                    if (data.length == 0) continue;
+                    lib = data;
+                    entryName = cand;
+                    break;
+                }
+            }
+        }
+        if (lib == null) {
+            throw new java.io.IOException("libksud.so not found in " + apk + " (" + pkg + ")");
+        }
+        append("[*] extractLibksud: " + pkg + " ver=" + installedVer
+                + " entry=" + entryName + " size=" + lib.length);
+        ShizukuShell.pushBytes(lib, LIBKSUD_DEV, 0644, this::append);
     }
 
     private String manifestPackageName() {
@@ -1294,10 +1497,11 @@ public class MainActivity extends Activity {
 
     private String managerPackage() {
         String pkg = manifestPackageName();
-        if (pkg != null && !pkg.isEmpty()) return pkg;
+        if (pkg != null && validPkgName(pkg)) return pkg;
         String[] fallback = {
             "com.rifsxd.ksunext", "me.weishu.kernelsu",
-            "com.derq31.kernelsu", "com.king.kernelsu"
+            "com.derq31.kernelsu", "com.king.kernelsu",
+            "com.resukisu.resukisu", "me.yuki.fina", "com.sukisu.nova"
         };
         for (String p : fallback) {
             try {
@@ -1331,60 +1535,51 @@ public class MainActivity extends Activity {
                 ? selectedManager : "KernelSU";
     }
 
-    private String extractJson(String obj, String key) {
-        String k = "\"" + key + "\"";
-        int i = obj.indexOf(k);
-        if (i < 0) return null;
-        int c = obj.indexOf(':', i + k.length());
-        if (c < 0) return null;
-        int q1 = obj.indexOf('"', c + 1);
-        if (q1 < 0) return null;
-        int q2 = obj.indexOf('"', q1 + 1);
-        if (q2 < 0) return null;
-        return obj.substring(q1 + 1, q2);
-    }
-
-    private java.util.List<MgrInfo> readManagersFromManifest() {
-        java.util.List<MgrInfo> out = new java.util.ArrayList<>();
+    private String readManifestText() throws Exception {
         try (java.io.InputStream is = getAssets().open("manifest.json")) {
             java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
             byte[] buf = new byte[2048];
             int n;
             while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
-            String json = bos.toString("UTF-8");
+            return bos.toString("UTF-8");
+        }
+    }
 
-            int managersIdx = json.indexOf("\"managers\"");
-            if (managersIdx < 0) return out;
-            int arrStart = json.indexOf('[', managersIdx);
-            if (arrStart < 0) return out;
+    private String readManifestDefault() {
+        try {
+            JSONObject root = new JSONObject(readManifestText());
+            if (!root.has("default") || root.isNull("default")) return null;
+            String d = String.valueOf(root.opt("default")).trim();
+            return d.isEmpty() ? null : d;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
 
-            int depth = 0, objStart = -1;
-            for (int i = arrStart; i < json.length(); i++) {
-                char c = json.charAt(i);
-                if (c == '[') {
-                    depth++;
-                } else if (c == ']') {
-                    depth--;
-                    if (depth == 0) break;
-                } else if (c == '{') {
-                    if (depth == 1) objStart = i;
-                    depth++;
-                } else if (c == '}') {
-                    depth--;
-                    if (depth == 1 && objStart >= 0) {
-                        String obj = json.substring(objStart, i + 1);
-                        MgrInfo m = new MgrInfo();
-                        m.name = extractJson(obj, "name");
-                        m.displayName = extractJson(obj, "display_name");
-                        m.packageName = extractJson(obj, "package_name");
-                        m.version = extractJson(obj, "version");
-                        if (m.name != null && m.packageName != null) {
-                            if (m.displayName == null || m.displayName.isEmpty())
-                                m.displayName = m.name;
-                            out.add(m);
-                        }
-                        objStart = -1;
-                    }
+    private static String optString(JSONObject obj, String key) {
+        if (obj == null || !obj.has(key) || obj.isNull(key)) return null;
+        Object v = obj.opt(key);
+        return v == null ? null : String.valueOf(v);
+    }
+
+    private java.util.List<MgrInfo> readManagersFromManifest() {
+        java.util.List<MgrInfo> out = new java.util.ArrayList<>();
+        try {
+            JSONObject root = new JSONObject(readManifestText());
+            JSONArray arr = root.optJSONArray("managers");
+            if (arr == null) return out;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject obj = arr.optJSONObject(i);
+                if (obj == null) continue;
+                MgrInfo m = new MgrInfo();
+                m.name = optString(obj, "name");
+                m.displayName = optString(obj, "display_name");
+                m.packageName = optString(obj, "package_name");
+                m.version = optString(obj, "version");
+                if (m.name != null && m.packageName != null) {
+                    if (m.displayName == null || m.displayName.isEmpty())
+                        m.displayName = m.name;
+                    out.add(m);
                 }
             }
         } catch (Throwable t) {
@@ -1422,6 +1617,18 @@ public class MainActivity extends Activity {
         if (saved != null) {
             for (int i = 0; i < managers.size(); i++) {
                 if (managers.get(i).name.equals(saved)) { pick = i; break; }
+            }
+        }
+        if (pick < 0) {
+            String def = readManifestDefault();
+            if (def != null) {
+                for (int i = 0; i < managers.size(); i++) {
+                    MgrInfo m = managers.get(i);
+                    if (def.equals(m.name) || def.equals(m.packageName)) {
+                        pick = i;
+                        break;
+                    }
+                }
             }
         }
         if (pick < 0) {
@@ -1470,6 +1677,13 @@ public class MainActivity extends Activity {
                 .setPositiveButton("Run", (dialog, which) -> {
                     final String cmd = input.getText().toString().trim();
                     if (cmd.isEmpty()) return;
+                    int len = cmd.getBytes(StandardCharsets.UTF_8).length;
+                    if (len > 500) {
+                        append("[X] rootcmd rejected: command is " + len
+                                + " bytes (max 500).");
+                        toast("Command too long (max 500 bytes)");
+                        return;
+                    }
                     runInBackground("rootcmd", () -> runRootCommand(cmd));
                 })
                 .setNegativeButton("Cancel", null)
@@ -1479,14 +1693,30 @@ public class MainActivity extends Activity {
     private String runRootCommand(String command) {
         append("[*] rootcmd: " + command);
         try {
-            ShizukuShell.sh(": > " + RS_OUT + "; : > " + RS_STATUS, 10000, null);
+            int len = command.getBytes(StandardCharsets.UTF_8).length;
+            if (len > 500) {
+                append("[X] rootcmd rejected: command is " + len
+                        + " bytes (max 500).");
+                return "";
+            }
+            ShizukuShell.Result c = ShizukuShell.sh(
+                    ": > " + RS_OUT + "; : > " + RS_STATUS, 10000, null);
+            if (c.channelDead || c.timedOut || c.code != 0) {
+                append("[X] could not clear rootcmd files: channelDead="
+                        + c.channelDead + " timedOut=" + c.timedOut
+                        + " code=" + c.code + " error=" + c.error
+                        + " stderr=" + c.stderr.trim());
+                return "";
+            }
 
             byte[] payload = (command + "\n").getBytes(StandardCharsets.UTF_8);
             ShizukuShell.Result w = ShizukuShell.exec(
                     new String[]{"/system/bin/sh", "-c", "cat > " + RS_CMD},
                     null, payload, 15000, null);
             if (w.channelDead || w.timedOut || w.code != 0) {
-                append("[X] could not write root command: " + w.error + " rc=" + w.code);
+                append("[X] could not write root command: code=" + w.code
+                        + " timedOut=" + w.timedOut + " channelDead=" + w.channelDead
+                        + " error=" + w.error + " stderr=" + w.stderr.trim());
                 return "";
             }
 
@@ -1496,8 +1726,10 @@ public class MainActivity extends Activity {
                             + "echo '###out'; cat " + RS_OUT + " 2>/dev/null; "
                             + "echo '###status'; cat " + RS_STATUS + " 2>/dev/null",
                     30000, null);
-            if (r.channelDead || r.timedOut) {
-                append("[X] rootcmd wait failed: " + r.error);
+            if (r.channelDead || r.timedOut || r.code != 0) {
+                append("[X] rootcmd wait failed: channelDead=" + r.channelDead
+                        + " timedOut=" + r.timedOut + " code=" + r.code
+                        + " error=" + r.error + " stderr=" + r.stderr.trim());
                 return "";
             }
             String status = section(r.stdout, "status");
@@ -1518,12 +1750,20 @@ public class MainActivity extends Activity {
     private void sendQuit() {
         append("[*] sending quit to rootserver");
         try {
-            ShizukuShell.sh(": > " + RS_STATUS, 10000, null);
+            ShizukuShell.Result c = ShizukuShell.sh(": > " + RS_STATUS, 10000, null);
+            if (c.channelDead || c.timedOut || c.code != 0) {
+                append("[X] could not clear rootserver status: channelDead="
+                        + c.channelDead + " timedOut=" + c.timedOut
+                        + " code=" + c.code + " error=" + c.error
+                        + " stderr=" + c.stderr.trim());
+            }
             ShizukuShell.Result w = ShizukuShell.exec(
                     new String[]{"/system/bin/sh", "-c", "cat > " + RS_CMD},
                     null, "quit\n".getBytes(StandardCharsets.UTF_8), 15000, null);
             if (w.channelDead || w.timedOut || w.code != 0) {
-                append("[X] quit write failed: " + w.error + " rc=" + w.code);
+                append("[X] quit write failed: code=" + w.code
+                        + " timedOut=" + w.timedOut + " channelDead=" + w.channelDead
+                        + " error=" + w.error + " stderr=" + w.stderr.trim());
             } else {
                 append("[*] quit sent; the rootserver exits without a status file.");
             }
@@ -1546,7 +1786,8 @@ public class MainActivity extends Activity {
             } finally {
                 out.close();
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            append("[!] could not write last_run marker: " + t);
         }
     }
 

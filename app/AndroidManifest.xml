@@ -11,8 +11,16 @@
 
     <queries>
         <package android:name="moe.shizuku.privileged.api" />
+        <!-- Supported KernelSU-compatible managers (all declared explicitly so
+             package visibility works on Android 11+ without a build-time
+             placeholder substitution). -->
         <package android:name="me.weishu.kernelsu" />
-        <!-- MANAGER_PKG_PLACEHOLDER -->
+        <package android:name="com.derq31.kernelsu" />
+        <package android:name="com.king.kernelsu" />
+        <package android:name="com.rifsxd.ksunext" />
+        <package android:name="com.resukisu.resukisu" />
+        <package android:name="me.yuki.fina" />
+        <package android:name="com.sukisu.nova" />
     </queries>
 
     <application

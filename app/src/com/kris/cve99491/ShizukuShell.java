@@ -112,28 +112,43 @@ public final class ShizukuShell {
         final ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
         Thread tOut = null;
         Thread tErr = null;
+        Thread tIn = null;
+        final OutputStream[] stdinRef = new OutputStream[1];
+        final boolean hasStdin = stdin != null && stdin.length > 0;
+        final byte[] stdinData = stdin;
+        long deadline = System.currentTimeMillis() + timeoutMs;
         try {
             tOut = pump(process.getInputStream(), outBuf, sink, "out");
             tErr = pump(process.getErrorStream(), errBuf, sink, "err");
 
-            try {
-                OutputStream os = process.getOutputStream();
-                try {
-                    if (stdin != null && stdin.length > 0) {
-                        os.write(stdin);
-                        os.flush();
-                    }
-                } finally {
+            // Feed stdin asynchronously: a target that stops reading must not
+            // block exec past the deadline before the wait loop even starts.
+            tIn = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    OutputStream os = null;
                     try {
-                        os.close();
-                    } catch (IOException ignored) {
+                        os = process.getOutputStream();
+                        stdinRef[0] = os;
+                        if (hasStdin) {
+                            os.write(stdinData);
+                            os.flush();
+                        }
+                    } catch (Throwable ignored) {
+                    } finally {
+                        stdinRef[0] = null;
+                        if (os != null) {
+                            try {
+                                os.close();
+                            } catch (IOException ignored) {
+                            }
+                        }
                     }
                 }
-            } catch (Throwable t) {
-                // EPIPE just means the command did not read stdin.
-            }
+            }, "shizuku-in");
+            tIn.setDaemon(true);
+            tIn.start();
 
-            long deadline = System.currentTimeMillis() + timeoutMs;
             boolean finished = false;
             while (System.currentTimeMillis() < deadline) {
                 if (process.waitForTimeout(200, TimeUnit.MILLISECONDS)) {
@@ -142,17 +157,26 @@ public final class ShizukuShell {
                 }
             }
             if (!finished) {
+                OutputStream os = stdinRef[0];
+                if (os != null) {
+                    try {
+                        os.close();
+                    } catch (Throwable ignored) {
+                    }
+                }
                 try {
                     process.destroy();
                 } catch (Throwable ignored) {
                 }
                 join(tOut, 3000);
                 join(tErr, 3000);
+                join(tIn, 500);
                 return new Result(-1, text(outBuf), text(errBuf), true, false, "");
             }
 
             join(tOut, 5000);
             join(tErr, 5000);
+            join(tIn, 1000);
             int code = process.exitValue();
             return new Result(code, text(outBuf), text(errBuf), false, false, "");
         } catch (Throwable t) {
@@ -162,6 +186,7 @@ public final class ShizukuShell {
             }
             join(tOut, 1000);
             join(tErr, 1000);
+            join(tIn, 500);
             return new Result(-1, text(outBuf), text(errBuf), false, true, describe(t));
         }
     }
@@ -171,37 +196,49 @@ public final class ShizukuShell {
     }
 
     /**
-     * Stream one APK asset to a device path using `cat > path`, then chmod and
+     * Push raw bytes to a device path using `cat > path`, then chmod and
      * verify size + sha256. Requires no access to the app's private data by
      * the shell user.
      */
-    public static void pushAsset(AssetManager assets, String assetName, String dest,
-                                 int mode, LineSink sink) throws Exception {
-        byte[] data = readAsset(assets, assetName);
+    public static void pushBytes(byte[] data, String dest, int mode,
+                                 LineSink sink) throws Exception {
+        if (data == null || data.length == 0) {
+            throw new IOException("empty payload for " + dest);
+        }
         String localSha = sha256(data);
+        String qDest = shellQuote(dest);
+        String qPart = shellQuote(dest + ".part");
 
-        String script = "mkdir -p /data/local/tmp/cve99491app && "
-                + "cat > '" + dest + ".part' && "
-                + "chmod " + Integer.toOctalString(mode) + " '" + dest + ".part' && "
-                + "mv -f '" + dest + ".part' '" + dest + "'";
+        String script = "mkdir -p " + shellQuote(parentDir(dest)) + " && "
+                + "cat > " + qPart + " && "
+                + "chmod " + Integer.toOctalString(mode) + " " + qPart + " && "
+                + "mv -f " + qPart + " " + qDest;
         Result r = exec(new String[]{"/system/bin/sh", "-c", script},
                 null, data, 180000, null);
         if (r.channelDead) {
-            throw new IOException("channel died while pushing " + assetName + ": " + r.error);
+            throw new IOException("channel died while pushing " + dest + ": " + r.error);
         }
         if (r.timedOut) {
-            throw new IOException("timeout while pushing " + assetName);
+            throw new IOException("timeout while pushing " + dest);
         }
         if (r.code != 0) {
-            throw new IOException("push " + assetName + " failed rc=" + r.code + ": "
+            throw new IOException("push " + dest + " failed rc=" + r.code + ": "
                     + r.stderr.trim());
         }
 
         Result v = exec(new String[]{"/system/bin/sh", "-c",
-                        "stat -c %s '" + dest + "' 2>/dev/null; sha256sum '" + dest + "' 2>/dev/null"},
+                        "stat -c %s " + qDest + " 2>/dev/null; "
+                                + "sha256sum " + qDest + " 2>/dev/null"},
                 null, null, 30000, null);
         if (v.channelDead) {
-            throw new IOException("channel died while verifying " + assetName + ": " + v.error);
+            throw new IOException("channel died while verifying " + dest + ": " + v.error);
+        }
+        if (v.timedOut) {
+            throw new IOException("timeout while verifying " + dest);
+        }
+        if (v.code != 0) {
+            throw new IOException("verify " + dest + " failed rc=" + v.code + ": "
+                    + v.stderr.trim());
         }
         String[] lines = v.stdout.trim().split("\n");
         long remoteSize = -1;
@@ -215,20 +252,39 @@ public final class ShizukuShell {
             throw new IOException("size mismatch for " + dest + ": remote=" + remoteSize
                     + " local=" + data.length);
         }
-        boolean shaChecked = false;
+        String remoteSha = null;
         for (String line : lines) {
             String[] parts = line.trim().split("\\s+");
-            if (parts.length >= 2 && parts[0].length() == 64) {
-                shaChecked = true;
-                if (!parts[0].equalsIgnoreCase(localSha)) {
-                    throw new IOException("sha256 mismatch for " + dest);
-                }
+            if (parts.length >= 2 && parts[0].matches("[0-9a-fA-F]{64}")) {
+                remoteSha = parts[0];
+                break;
             }
         }
-        if (sink != null) {
-            sink.onLine("push| " + dest + " size=" + data.length + " sha256="
-                    + (shaChecked ? "ok" : "unverified"));
+        if (remoteSha == null) {
+            throw new IOException("sha256sum output missing for " + dest
+                    + " (cannot verify transfer): " + v.stderr.trim());
         }
+        if (!remoteSha.equalsIgnoreCase(localSha)) {
+            throw new IOException("sha256 mismatch for " + dest);
+        }
+        if (sink != null) {
+            sink.onLine("push| " + dest + " size=" + data.length + " sha256=ok");
+        }
+    }
+
+    public static void pushAsset(AssetManager assets, String assetName, String dest,
+                                 int mode, LineSink sink) throws Exception {
+        byte[] data = readAsset(assets, assetName);
+        pushBytes(data, dest, mode, sink);
+    }
+
+    private static String shellQuote(String s) {
+        return "'" + s.replace("'", "'\\''") + "'";
+    }
+
+    private static String parentDir(String path) {
+        int slash = path.lastIndexOf('/');
+        return slash > 0 ? path.substring(0, slash) : "/";
     }
 
     private static byte[] readAsset(AssetManager assets, String name) throws IOException {
