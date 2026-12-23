@@ -1,9 +1,19 @@
 #!/usr/bin/env python3
 """Prepare all managers under managers/*.
-Non-fatal per-manager: log reason + skip + continue.
-Fail only if zero managers are valid.
+
+Validates manager files, extracts APK metadata and libksud.so,
+updates SHA256 hashes and manifest.json.
+A failure in one manager does not stop processing other managers.
 """
-import hashlib, json, os, re, shutil, subprocess, sys, zipfile
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -13,145 +23,338 @@ MANAGERS = ROOT / "managers"
 def find_aapt2():
     if os.environ.get("AAPT2"):
         return os.environ["AAPT2"]
-    w = shutil.which("aapt2")
-    if w:
-        return w
-    for base in (os.environ.get("ANDROID_HOME"), os.environ.get("ANDROID_SDK"),
-                 "/usr/local/lib/android/sdk"):
+
+    found = shutil.which("aapt2")
+    if found:
+        return found
+
+    for base in (
+        os.environ.get("ANDROID_HOME"),
+        os.environ.get("ANDROID_SDK"),
+        "/usr/local/lib/android/sdk",
+    ):
         if not base:
             continue
+
         bt = Path(base) / "build-tools"
         if bt.is_dir():
-            for d in sorted(bt.iterdir(), reverse=True):
-                a = d / "aapt2"
-                if a.is_file():
-                    return str(a)
+            for directory in sorted(bt.iterdir(), reverse=True):
+                candidate = directory / "aapt2"
+                if candidate.is_file():
+                    return str(candidate)
+
     return ""
 
 
-def sha256(p):
-    return hashlib.sha256(p.read_bytes()).hexdigest()
+def sha256(path):
+    digest = hashlib.sha256()
+
+    with path.open("rb") as file:
+        for chunk in iter(lambda: file.read(1024 * 1024), b""):
+            digest.update(chunk)
+
+    return digest.hexdigest()
 
 
-def aapt2_pkg(aapt2, apk):
+def apk_metadata(aapt2, apk):
+    """Return package name, version name and version code."""
+    if not aapt2:
+        return "", "", ""
+
     try:
-        return subprocess.check_output(
-            [aapt2, "dump", "packagename", str(apk)],
-            text=True, timeout=60
-        ).strip()
-    except Exception as e:
-        return ""
-
-
-def aapt2_ver(aapt2, apk):
-    try:
-        out = subprocess.check_output(
+        output = subprocess.check_output(
             [aapt2, "dump", "badging", str(apk)],
-            text=True, errors="replace", timeout=60
+            text=True,
+            errors="replace",
+            timeout=60,
         )
-        m = re.search(r"versionName='([^']*)'", out)
-        return m.group(1) if m else ""
-    except Exception:
-        return ""
+
+        package = re.search(
+            r"^package:\s+name='([^']*)'",
+            output,
+            re.MULTILINE,
+        )
+        version_code = re.search(
+            r"\bversionCode='([^']*)'",
+            output,
+        )
+        version_name = re.search(
+            r"\bversionName='([^']*)'",
+            output,
+        )
+
+        return (
+            package.group(1) if package else "",
+            version_name.group(1) if version_name else "",
+            version_code.group(1) if version_code else "",
+        )
+
+    except Exception as error:
+        print(f"[!] aapt2 badging failed: {error}")
+        return "", "", ""
+
+
+def is_arm64_elf(data):
+    """Check ELF64 little-endian AArch64 binary."""
+    return (
+        len(data) >= 20
+        and data[:4] == b"\x7fELF"
+        and data[4] == 2
+        and data[5] == 1
+        and data[18:20] == b"\xb7\x00"
+    )
 
 
 def detect_libksud(apk):
-    """Return first .so with 'late-load' (handles Nova random names)."""
+    """Return (APK member name, bytes) for the arm64 ksud library.
+
+    Known library names have priority.
+    Random/obfuscated names must contain the late-load marker.
+    """
+    preferred = (
+        "lib/arm64-v8a/libksud.so",
+    )
+
     try:
-        with zipfile.ZipFile(apk) as z:
-            names = z.namelist()
-            for n in ("lib/arm64-v8a/libksud.so",
-                      "lib/arm64-v8a/libksud_magic.so"):
-                if n in names:
-                    return n
-            for n in names:
-                if n.startswith("lib/arm64-v8a/") and n.endswith(".so"):
-                    try:
-                        if b"late-load" in z.read(n):
-                            return n
-                    except Exception:
-                        pass
+        with zipfile.ZipFile(apk) as archive:
+            names = set(archive.namelist())
+
+            for name in preferred:
+                if name not in names:
+                    continue
+
+                data = archive.read(name)
+                if is_arm64_elf(data):
+                    return name, data
+
+            for name in sorted(names):
+                if (
+                    not name.startswith("lib/arm64-v8a/")
+                    or not name.endswith(".so")
+                    or name in preferred
+                    or name == "lib/arm64-v8a/libksud_magic.so"
+                ):
+                    continue
+
+                try:
+                    data = archive.read(name)
+
+                    if (
+                        is_arm64_elf(data)
+                        and b"late-load" in data
+                    ):
+                        return name, data
+
+                except Exception:
+                    continue
+
+    except (zipfile.BadZipFile, OSError) as error:
+        print(f"[!] APK library scan failed: {error}")
+
+    return "", None
+
+
+def atomic_write(path, data):
+    """Write atomically while preserving existing file permissions."""
+    mode = (path.stat().st_mode & 0o777) if path.exists() else 0o644
+
+    fd, temporary = tempfile.mkstemp(
+        prefix=f".{path.name}.",
+        dir=str(path.parent),
+    )
+
+    try:
+        os.fchmod(fd, mode)
+
+        with os.fdopen(fd, "wb") as file:
+            file.write(data)
+
+        os.replace(temporary, path)
+
     except Exception:
-        pass
-    return ""
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+
+        raise
+
+
+def prepare_manager(directory, aapt2):
+    name = directory.name
+
+    apk = directory / "base.apk"
+    ko = directory / "kernelsu.ko"
+    libksud = directory / "libksud.so"
+    manifest_file = directory / "manifest.json"
+    hashes_file = directory / "hashes.txt"
+
+    missing = [
+        filename
+        for filename, path in (
+            ("base.apk", apk),
+            ("kernelsu.ko", ko),
+        )
+        if not path.is_file()
+    ]
+
+    if missing:
+        raise ValueError(f"missing required files: {', '.join(missing)}")
+
+    try:
+        manifest = (
+            json.loads(manifest_file.read_text(encoding="utf-8"))
+            if manifest_file.is_file()
+            else {}
+        )
+    except Exception as error:
+        raise ValueError(f"invalid manifest.json: {error}")
+
+    if not isinstance(manifest, dict):
+        raise ValueError("manifest.json root must be a JSON object")
+
+    old_package = manifest.get("package_name", "")
+    old_version = manifest.get("version", "")
+    old_version_code = manifest.get("version_code", "")
+
+    package, version, version_code = apk_metadata(aapt2, apk)
+
+    if not package:
+        package = old_package
+        if package:
+            print(f"[*] {name}: package_name from existing manifest")
+        else:
+            raise ValueError("package_name unavailable (aapt2 failed and manifest empty)")
+
+    # Preserve the existing repository version label when present.
+    if old_version:
+        version = old_version
+
+    if not version_code:
+        version_code = old_version_code
+
+    print(f"[+] package_name: {package}")
+
+    if version:
+        print(f"[+] version: {version}")
+
+    if version_code != "":
+        print(f"[+] version_code: {version_code}")
+
+    # Extract the discovered library without changing other files.
+    member, library_data = detect_libksud(apk)
+
+    if library_data is not None:
+        atomic_write(libksud, library_data)
+        print(f"[+] extracted {member} -> libksud.so")
+    elif libksud.is_file():
+        print("[*] no library found in APK; keeping existing libksud.so")
+    else:
+        print("[*] libksud library not found")
+
+    # Hash only the files that actually exist.
+    files_to_hash = [apk, ko]
+
+    if libksud.is_file():
+        files_to_hash.append(libksud)
+
+    hashes = {}
+
+    for path in files_to_hash:
+        digest = sha256(path)
+        hashes[path.name] = digest
+        print(f"[+] SHA256 {path.name}: {digest}")
+
+    # Preserve unrelated manifest keys.
+    updated = dict(manifest)
+    updated["name"] = name
+    updated["package_name"] = package
+
+    if version:
+        updated["version"] = version
+
+    if version_code != "":
+        updated["version_code"] = version_code
+
+    updated["hashes"] = hashes
+
+    manifest_data = (
+        json.dumps(updated, indent=2, ensure_ascii=False) + "\n"
+    ).encode("utf-8")
+
+    hashes_data = "".join(
+        f"{digest}  {filename}\n"
+        for filename, digest in hashes.items()
+    ).encode("utf-8")
+
+    manifest_changed = (
+        not manifest_file.is_file()
+        or manifest_file.read_bytes() != manifest_data
+    )
+
+    hashes_changed = (
+        not hashes_file.is_file()
+        or hashes_file.read_bytes() != hashes_data
+    )
+
+    if manifest_changed:
+        atomic_write(manifest_file, manifest_data)
+        print("[+] manifest.json updated")
+    else:
+        print("[=] manifest.json unchanged")
+
+    if hashes_changed:
+        atomic_write(hashes_file, hashes_data)
+        print("[+] hashes.txt updated")
+    else:
+        print("[=] hashes.txt unchanged")
+
+    return manifest_changed or hashes_changed
 
 
 def main():
+    if not MANAGERS.is_dir():
+        print(f"[-] managers directory not found: {MANAGERS}")
+        sys.exit(1)
+
     aapt2 = find_aapt2()
-    if not aapt2:
-        print("[!] aapt2 not found — will rely on manifest values")
 
-    valid, skipped, changed = 0, 0, False
+    if aapt2:
+        print(f"[+] aapt2: {aapt2}")
+    else:
+        print("[!] aapt2 not found — using existing manifest metadata")
 
-    for d in sorted(MANAGERS.iterdir()):
-        if not d.is_dir() or d.name.startswith("."):
-            continue
-        name = d.name
-        print(f"\n=== {name} ===")
+    valid = 0
+    skipped = 0
+    changed = 0
 
-        apk = d / "base.apk"
-        ko  = d / "kernelsu.ko"
-        missing = [f for f, p in (("base.apk", apk), ("kernelsu.ko", ko))
-                   if not p.is_file()]
-        if missing:
-            print(f"[!] {name}: missing {', '.join(missing)} — SKIP")
-            skipped += 1
+    for directory in sorted(MANAGERS.iterdir()):
+        if not directory.is_dir() or directory.name.startswith("."):
             continue
 
-        mf = d / "manifest.json"
+        print(f"\n=== {directory.name} ===")
+
         try:
-            manifest = json.loads(mf.read_text()) if mf.is_file() else {}
-        except Exception as e:
-            print(f"[!] {name}: manifest invalid ({e}) — SKIP")
+            did_change = prepare_manager(directory, aapt2)
+            valid += 1
+
+            if did_change:
+                changed += 1
+
+        except Exception as error:
             skipped += 1
-            continue
+            print(f"[!] {directory.name}: {error} — SKIP")
 
-        old_pkg = manifest.get("package_name", "")
-        old_ver = manifest.get("version", "")
+    print(
+        f"\n=== SUMMARY: valid={valid}, skipped={skipped}, "
+        f"changed={changed} ==="
+    )
 
-        pkg = aapt2_pkg(aapt2, apk) if aapt2 else ""
-        if not pkg:
-            pkg = old_pkg
-            if pkg:
-                print(f"[*] {name}: package_name from manifest")
-            else:
-                print(f"[!] {name}: no package_name (aapt2 failed + manifest empty) — SKIP")
-                skipped += 1
-                continue
-        else:
-            print(f"[+] {name}: package_name={pkg}")
-
-        ver = aapt2_ver(aapt2, apk) if aapt2 else ""
-        if not ver:
-            ver = old_ver
-        if ver:
-            print(f"[+] {name}: version={ver}")
-
-        lib = detect_libksud(apk)
-        if lib:
-            print(f"[+] {name}: libksud-like .so = {lib}")
-        else:
-            print(f"[*] {name}: libksud.so not found in APK "
-                  f"(runtime extraction handles it)")
-
-        did_change = False
-        if manifest.get("name") != name:
-            manifest["name"] = name; did_change = True
-        if manifest.get("package_name") != pkg:
-            manifest["package_name"] = pkg; did_change = True
-        if ver and manifest.get("version") != ver:
-            manifest["version"] = ver; did_change = True
-
-        if did_change:
-            mf.write_text(json.dumps(manifest, indent=2) + "\n")
-            print(f"[+] {name}: manifest.json updated")
-            changed = True
-        else:
-            print(f"[=] {name}: manifest.json unchanged")
-
-        valid += 1
-
-    print(f"\n=== SUMMARY: valid={valid}, skipped={skipped}, manifest_changed={changed} ===")
     if valid == 0:
         print("[-] no valid managers — abort")
         sys.exit(1)
