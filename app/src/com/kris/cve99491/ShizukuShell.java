@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import moe.shizuku.server.IRemoteProcess;
 import moe.shizuku.server.IShizukuService;
@@ -113,7 +114,7 @@ public final class ShizukuShell {
         Thread tOut = null;
         Thread tErr = null;
         Thread tIn = null;
-        final OutputStream[] stdinRef = new OutputStream[1];
+        final AtomicReference<OutputStream> stdinRef = new AtomicReference<>();
         final boolean hasStdin = stdin != null && stdin.length > 0;
         final byte[] stdinData = stdin;
         long deadline = System.currentTimeMillis() + timeoutMs;
@@ -129,14 +130,14 @@ public final class ShizukuShell {
                     OutputStream os = null;
                     try {
                         os = process.getOutputStream();
-                        stdinRef[0] = os;
+                        stdinRef.set(os);
                         if (hasStdin) {
                             os.write(stdinData);
                             os.flush();
                         }
                     } catch (Throwable ignored) {
                     } finally {
-                        stdinRef[0] = null;
+                        stdinRef.set(null);
                         if (os != null) {
                             try {
                                 os.close();
@@ -157,7 +158,7 @@ public final class ShizukuShell {
                 }
             }
             if (!finished) {
-                OutputStream os = stdinRef[0];
+                OutputStream os = stdinRef.get();
                 if (os != null) {
                     try {
                         os.close();
