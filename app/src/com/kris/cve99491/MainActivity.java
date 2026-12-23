@@ -816,15 +816,77 @@ public class MainActivity extends Activity {
         for (int i = 0; i < avcOpts.length; i++)
             if (avcOpts[i].equals(curAvc)) { spAvc.setSelection(i); break; }
 
-        // --- AVC hybrid schedule (overrides AVC mode if non-empty) ---
+        // --- AVC hybrid schedule (structured: stages x [mode, rounds, delay]) ---
         TextView lSched = new TextView(this);
-        lSched.setText("AVC hybrid (mode:count:delay, e.g. newest:2:30,allcand:2:20)");
+        lSched.setText("AVC hybrid (structured; Off = use AVC mode)");
         lay.addView(lSched);
-        final EditText eSched = new EditText(this);
-        eSched.setHint("newest:2:30,percan:2:20  (empty = use AVC mode)");
-        eSched.setInputType(InputType.TYPE_CLASS_TEXT);
-        eSched.setText(getPref(K_AVC_SCHED, DEF_AVC_SCHED));
-        lay.addView(eSched);
+        final String[] hybStageOpts = {"Off", "2", "3", "4"};
+        final Spinner spHybStages = new Spinner(this);
+        spHybStages.setAdapter(new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item, hybStageOpts));
+        lay.addView(spHybStages);
+
+        final String[] hybModeOpts = {"newest", "allcand", "percan", "classic"};
+        final Spinner[] hMode = new Spinner[4];
+        final EditText[] hRounds = new EditText[4];
+        final EditText[] hDelay = new EditText[4];
+        final LinearLayout[] hRow = new LinearLayout[4];
+        for (int hi = 0; hi < 4; hi++) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            Spinner sm = new Spinner(this);
+            sm.setAdapter(new ArrayAdapter<>(this,
+                    android.R.layout.simple_spinner_dropdown_item, hybModeOpts));
+            EditText er = new EditText(this);
+            er.setHint("rounds");
+            er.setInputType(InputType.TYPE_CLASS_NUMBER);
+            er.setText("2");
+            EditText ed = new EditText(this);
+            ed.setHint("delay ms");
+            ed.setInputType(InputType.TYPE_CLASS_NUMBER);
+            ed.setText("30");
+            row.addView(sm);
+            row.addView(er);
+            row.addView(ed);
+            row.setVisibility(android.view.View.GONE);
+            lay.addView(row);
+            hMode[hi] = sm;
+            hRounds[hi] = er;
+            hDelay[hi] = ed;
+            hRow[hi] = row;
+        }
+
+        // استرجاع القيمة المحفوظة "mode:count:delay,..." وملء الصفوف
+        String savedSched = getPref(K_AVC_SCHED, DEF_AVC_SCHED);
+        int savedStages = 0;
+        if (savedSched != null && !savedSched.trim().isEmpty()) {
+            String[] parts = savedSched.split(",");
+            for (int hi = 0; hi < parts.length && hi < 4; hi++) {
+                String[] toks = parts[hi].split(":");
+                String m = toks.length > 0 ? toks[0].trim() : "newest";
+                String r = toks.length > 1 ? toks[1].trim() : "2";
+                String d = toks.length > 2 ? toks[2].trim() : "30";
+                int mi = 0;
+                for (int k = 0; k < hybModeOpts.length; k++)
+                    if (hybModeOpts[k].equals(m)) { mi = k; break; }
+                hMode[hi].setSelection(mi);
+                hRounds[hi].setText(r.isEmpty() ? "2" : r);
+                hDelay[hi].setText(d.isEmpty() ? "30" : d);
+                hRow[hi].setVisibility(android.view.View.VISIBLE);
+                savedStages = hi + 1;
+            }
+        }
+        int initStageIdx = (savedStages >= 2 && savedStages <= 4) ? savedStages - 1 : 0;
+        spHybStages.setSelection(initStageIdx);
+        spHybStages.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> p, android.view.View v, int pos, long id) {
+                int n = (pos == 0) ? 0 : pos + 1; // 0=Off, 1→2, 2→3, 3→4
+                for (int hi = 0; hi < 4; hi++)
+                    hRow[hi].setVisibility(hi < n
+                            ? android.view.View.VISIBLE : android.view.View.GONE);
+            }
+            @Override public void onNothingSelected(AdapterView<?> p) {}
+        });
 
         // --- Attempts ---
         TextView lAtt = new TextView(this);
@@ -910,7 +972,21 @@ public class MainActivity extends Activity {
                 }
                 setPref(K_PATCH_DELAY, delay);
                 setPref(K_AVC_MODE, (String) spAvc.getSelectedItem());
-                setPref(K_AVC_SCHED, eSched.getText().toString().trim());
+                int hPos = spHybStages.getSelectedItemPosition();
+                int hStages = (hPos == 0) ? 0 : hPos + 1;
+                StringBuilder hb = new StringBuilder();
+                if (hStages > 0) {
+                    for (int hi = 0; hi < hStages; hi++) {
+                        String hm = (String) hMode[hi].getSelectedItem();
+                        String hr = hRounds[hi].getText().toString().trim();
+                        String hd = hDelay[hi].getText().toString().trim();
+                        if (hr.isEmpty()) hr = "2";
+                        if (hd.isEmpty()) hd = "30";
+                        if (hb.length() > 0) hb.append(',');
+                        hb.append(hm).append(':').append(hr).append(':').append(hd);
+                    }
+                }
+                setPref(K_AVC_SCHED, hb.toString());
                 String att;
                 if (spAtt.getSelectedItemPosition() == attOpts.length - 1) {
                     att = eAtt.getText().toString().trim();
