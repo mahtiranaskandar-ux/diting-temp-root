@@ -1,0 +1,129 @@
+
+name: Fix All KernelSU Manager folders (automatic)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fix:
+    name: Fix all manager folders
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout manager-update
+        uses: actions/checkout@v4
+        with:
+          ref: manager-update
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y binutils curl unzip
+
+      - name: Setup Android SDK (aapt2)
+        uses: android-actions/setup-android@v4
+        with:
+          packages: build-tools;34.0.0
+
+      - name: Fix all manager folders
+        id: fix
+        env:
+          AAPT2: ${{ env.ANDROID_HOME }}/build-tools/34.0.0/aapt2
+        run: |
+          set -uo pipefail
+
+          if [ ! -d managers ]; then
+            echo "::error::managers directory not found"
+            exit 1
+          fi
+
+          success=0
+          failed=0
+          skipped=0
+
+          while IFS= read -r -d '' manager_dir; do
+            manager_name="${manager_dir%/}"
+            manager_name="${manager_name##*/}"
+
+            echo ""
+            echo "================================"
+            echo "Processing: $manager_name"
+            echo "================================"
+
+            if [ ! -f "$manager_dir/base.apk" ]; then
+              echo "::warning::Skipping $manager_name: base.apk missing"
+              skipped=$((skipped + 1))
+              continue
+            fi
+
+            if [ ! -f "$manager_dir/kernelsu.ko" ]; then
+              echo "::warning::Skipping $manager_name: kernelsu.ko missing"
+              skipped=$((skipped + 1))
+              continue
+            fi
+
+            if MANAGER_NAME="$manager_name" \
+               AAPT2="$AAPT2" \
+               python3 scripts/fix-manager.py; then
+              echo "SUCCESS: $manager_name"
+              success=$((success + 1))
+            else
+              echo "::error::Failed to fix $manager_name"
+              failed=$((failed + 1))
+            fi
+
+          done < <(
+            find managers \
+              -mindepth 1 \
+              -maxdepth 1 \
+              -type d \
+              -print0 | sort -z
+          )
+
+          echo ""
+          echo "================================"
+          echo "FINAL SUMMARY"
+          echo "================================"
+          echo "Successful: $success"
+          echo "Failed:     $failed"
+          echo "Skipped:    $skipped"
+
+          echo "success=$success" >> "$GITHUB_OUTPUT"
+          echo "failed=$failed" >> "$GITHUB_OUTPUT"
+          echo "skipped=$skipped" >> "$GITHUB_OUTPUT"
+
+          if [ "$success" -eq 0 ]; then
+            echo "::error::No manager folders were fixed"
+            exit 1
+          fi
+
+      - name: Show diff
+        run: |
+          echo "===== STATUS ====="
+          git status --short
+
+          echo "===== DIFF ====="
+          git diff --stat
+
+      - name: Commit & push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add managers/
+
+          if git diff --cached --quiet; then
+            echo "No changes"
+            exit 0
+          fi
+
+          git commit -m "chore(managers): fix all manager folders"
+          git push origin manager-update
+
+      - name: Final report
+        if: always()
+        run: |
+          echo "Manager folder processing completed."
