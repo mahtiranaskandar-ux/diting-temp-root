@@ -6,5 +6,6 @@
     "kernelsu.ko": "f7b75e454f113f9510c2a6b7536f669ab56ad7b0f66e77dd3d1c624c893f2d9a",
     "libksud.so": "a9f98fa826199f95d580c7317ce692e25849da2c718842e46daeb27209ed402d"
   },
-  "version": "v2.0.6"
+  "version": "v2.0.6",
+  "version_code": "33434"
 }

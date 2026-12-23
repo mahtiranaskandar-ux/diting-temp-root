@@ -4,7 +4,8 @@
   "hashes": {
     "base.apk": "3b3d339b4aa45295bf4cb54bcfe15269fcaabf9d972110e5bc358f3528e82f0e",
     "kernelsu.ko": "e84fdb808cd0fa52c75ecdd96b1b7244057e966258997a0dc4c66afba0249edb",
-    "libksud.so": "b14fcea1fa7705511d5082989a6ee8c429fcd4ef6107637350949798a6c841e7"
+    "libksud.so": "722921c0cc0603f2501695f3631eb5032911a3825a356d73641023df23d4ed61"
   },
-  "version": "v3.0.0-r1"
+  "version": "v3.0.0-r1",
+  "version_code": "35198"
 }

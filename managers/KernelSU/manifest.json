@@ -6,5 +6,6 @@
     "base.apk": "6ec8cf9be90b88328e9298702b43be42c1d12f8843c34dddf8de6bee38115790",
     "kernelsu.ko": "db7037ea335df66e893f11822fc992e0edc954f95f1aa0d92549005aa7c95868",
     "libksud.so": "08f891d2a58e530458d9ee0554734a351449a9b9b5929fe30287fc728b133bc4"
-  }
+  },
+  "version_code": "32767"
 }
