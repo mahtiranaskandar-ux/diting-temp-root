@@ -518,7 +518,7 @@ static void spray_drain(void) {
     for (int p = 0; p < SPRAY_PAIRS; p++) {
         if (spray_fd[p][1] < 0)
             continue;
-        for (;;) {
+        for (int d = 0; d < 10; d++) {
             ssize_t n = recv(spray_fd[p][1], tmp, sizeof(tmp), MSG_DONTWAIT);
             if (n <= 0)
                 break;
