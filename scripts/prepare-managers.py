@@ -106,47 +106,43 @@ def is_arm64_elf(data):
 
 
 def detect_libksud(apk):
-    """Return (APK member name, bytes) for the arm64 ksud library.
-
-    Known library names have priority.
-    Random/obfuscated names must contain the late-load marker.
-    """
-    preferred = (
-        "lib/arm64-v8a/libksud.so",
+    """Detect the unique arm64 ksud library by its binary contents."""
+    required_markers = (
+        b"/data/adb/ksud",
+        b"ksud::",
+        b"kernelsu.ko",
     )
 
     try:
         with zipfile.ZipFile(apk) as archive:
-            names = set(archive.namelist())
+            candidates = []
 
-            for name in preferred:
-                if name not in names:
-                    continue
-
-                data = archive.read(name)
-                if is_arm64_elf(data):
-                    return name, data
-
-            for name in sorted(names):
+            for name in archive.namelist():
                 if (
                     not name.startswith("lib/arm64-v8a/")
                     or not name.endswith(".so")
-                    or name in preferred
-                    or name == "lib/arm64-v8a/libksud_magic.so"
                 ):
                     continue
 
                 try:
                     data = archive.read(name)
-
-                    if (
-                        is_arm64_elf(data)
-                        and b"late-load" in data
-                    ):
-                        return name, data
-
-                except Exception:
+                except (KeyError, OSError, RuntimeError, zipfile.BadZipFile):
                     continue
+
+                if not is_arm64_elf(data):
+                    continue
+
+                if all(marker in data for marker in required_markers):
+                    candidates.append((name, data))
+
+            if len(candidates) == 1:
+                return candidates[0]
+
+            if not candidates:
+                print(f"[!] No ksud library found in {apk}")
+            else:
+                names = ", ".join(name for name, _ in candidates)
+                print(f"[!] Ambiguous ksud libraries in {apk}: {names}")
 
     except (zipfile.BadZipFile, OSError) as error:
         print(f"[!] APK library scan failed: {error}")
