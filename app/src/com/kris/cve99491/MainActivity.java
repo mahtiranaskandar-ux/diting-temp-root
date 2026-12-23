@@ -767,10 +767,10 @@ public class MainActivity extends Activity {
             String[] toks = p.split(":", -1);
             if (toks.length < 2 || toks.length > 3) return false;
             if (!validAvcMode(toks[0])) return false;
-            if (!isNumericInRange(toks[1], 1, 32)) return false;
-            if (toks.length == 3 && !isNumericInRange(toks[2], 1, 500)) return false;
+            if (!isNumericInRange(toks[1], 1, 16)) return false;
+            if (toks.length == 3 && !isNumericInRange(toks[2], 0, 500)) return false;
             total += Integer.parseInt(toks[1].trim());
-            if (total > 32) return false;
+            if (total > 16) return false;
         }
         return total > 0;
     }
@@ -784,12 +784,12 @@ public class MainActivity extends Activity {
         if (!validCpuSpec(cpu)) return "CPU spec must look like 0, 0-7, 4-7 or 0,2 (CPUs 0-7).";
         if (!isNumericInRange(spray, 1, 65536)) return "Spray count must be 1..65536.";
         if (!isNumericInRange(spread, 1, 60000)) return "Spread ms must be 1..60000.";
-        if (!isNumericInRange(delay, 5, 500)) return "Patch delay must be 5..500 ms.";
+        if (!isNumericInRange(delay, 0, 500)) return "Patch delay must be 0..500 ms.";
         if (!validAvcMode(avcMode)) return "Invalid AVC mode.";
         if (!validAvcSchedule(sched)) {
-            return "Invalid AVC hybrid schedule (rounds 1..32, delay 1..500, max 32 total rounds).";
+            return "Invalid AVC hybrid schedule (rounds 1..16, delay 0..500, max 16 total rounds).";
         }
-        if (!isNumericInRange(attempts, 1, 64)) return "Attempts must be 1..64.";
+        if (!isNumericInRange(attempts, 1, 16)) return "Attempts must be 1..16.";
         if (!validKsudMode(ksudMode)) return "Invalid ksud mode.";
         return null;
     }
@@ -868,15 +868,19 @@ public class MainActivity extends Activity {
         TextView lDelay = new TextView(this);
         lDelay.setText("Patch delay (ms)");
         lay.addView(lDelay);
-        final String[] delayOpts = {"10", "20", "30", "50", "100", "Custom..."};
+        final String[] delayOpts = {"0", "5", "10", "20", "30", "50", "100", "Custom..."};
         final Spinner spDelay = new Spinner(this);
         spDelay.setAdapter(new ArrayAdapter<>(this,
                 android.R.layout.simple_spinner_dropdown_item, delayOpts));
         lay.addView(spDelay);
         final EditText eDelay = new EditText(this);
-        eDelay.setHint("custom delay ms (e.g. 30)");
+        eDelay.setHint("custom delay ms (0..500)");
         eDelay.setVisibility(android.view.View.GONE);
         lay.addView(eDelay);
+        TextView nDelay = new TextView(this);
+        nDelay.setText("Extra wait after spray drain (0..500); "
+                + "direct_uaf_write already waits 150 ms internally.");
+        lay.addView(nDelay);
 
         String curDelay = getPref(K_PATCH_DELAY, DEF_PATCH_DELAY);
         boolean delayFound = false;
@@ -910,7 +914,7 @@ public class MainActivity extends Activity {
 
         // --- AVC hybrid schedule (structured: stages x [mode, rounds, delay]) ---
         TextView lSched = new TextView(this);
-        lSched.setText("AVC hybrid (structured; Off = use AVC mode)");
+        lSched.setText("AVC hybrid (advanced; keep Off for normal newest)");
         lay.addView(lSched);
         final String[] hybStageOpts = {"Off", "2", "3", "4"};
         final Spinner spHybStages = new Spinner(this);
@@ -934,7 +938,7 @@ public class MainActivity extends Activity {
             er.setInputType(InputType.TYPE_CLASS_NUMBER);
             er.setText("2");
             EditText ed = new EditText(this);
-            ed.setHint("delay ms");
+            ed.setHint("delay ms (0..500)");
             ed.setInputType(InputType.TYPE_CLASS_NUMBER);
             ed.setText("30");
             row.addView(sm);
@@ -984,13 +988,13 @@ public class MainActivity extends Activity {
         TextView lAtt = new TextView(this);
         lAtt.setText("Attempts");
         lay.addView(lAtt);
-        final String[] attOpts = {"2", "3", "4", "Custom..."};
+        final String[] attOpts = {"1", "2", "3", "4", "Custom..."};
         final Spinner spAtt = new Spinner(this);
         spAtt.setAdapter(new ArrayAdapter<>(this,
                 android.R.layout.simple_spinner_dropdown_item, attOpts));
         lay.addView(spAtt);
         final EditText eAtt = new EditText(this);
-        eAtt.setHint("custom attempts (e.g. 4)");
+        eAtt.setHint("custom attempts (1..16)");
         eAtt.setVisibility(android.view.View.GONE);
         lay.addView(eAtt);
         String curAtt = getPref(K_ATTEMPTS, DEF_ATTEMPTS);
