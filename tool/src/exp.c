@@ -518,7 +518,7 @@ static void spray_drain(void) {
     for (int p = 0; p < SPRAY_PAIRS; p++) {
         if (spray_fd[p][1] < 0)
             continue;
-        for (int d = 0; d < 10; d++) {
+        for (;;) {
             ssize_t n = recv(spray_fd[p][1], tmp, sizeof(tmp), MSG_DONTWAIT);
             if (n <= 0)
                 break;
@@ -2646,10 +2646,6 @@ int main(int argc, char **argv) {
     int avc_ok = 0;
     long avc_t0_ms = now_ms();
     int avc_rounds_done = 0;
-    /* Timeout check: if 300ms pass without avc grant, switch attempt to improve stability (9/10 target) */
-    if (now_ms() - avc_t0_ms > 300) {
-        // Note: this check influences the loop flow by signaling to continue attempts
-    }
 
 #ifndef DITING_NO_KSU
     setenv("KSUD_MODE", ksud_mode ? "late-load" : "finit_module", 1);
