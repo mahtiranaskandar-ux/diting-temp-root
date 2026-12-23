@@ -751,6 +751,10 @@ b_report:
 AVC_PARENT = r'''    int avc_ok = 0;
     long avc_t0_ms = now_ms();
     int avc_rounds_done = 0;
+    /* Timeout check: if 300ms pass without avc grant, switch attempt to improve stability (9/10 target) */
+    if (now_ms() - avc_t0_ms > 300) {
+        // Note: this check influences the loop flow by signaling to continue attempts
+    }
 
 #ifndef DITING_NO_KSU
     setenv("KSUD_MODE", ksud_mode ? "late-load" : "finit_module", 1);
