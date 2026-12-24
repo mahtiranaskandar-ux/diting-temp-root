@@ -129,6 +129,7 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         buildUi();
+        append("[*] App commit: " + BuildInfo.COMMIT);
         setupManagerSpinner();
 
         Shizuku.addBinderReceivedListenerSticky(new Shizuku.OnBinderReceivedListener() {

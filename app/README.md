@@ -33,8 +33,10 @@ sh build.sh
 13.1.5 AARs and R8 9.6.1 from Maven. If `assets/` is incomplete it runs
 [`../scripts/fetch-assets.sh`](../scripts/fetch-assets.sh), which builds
 `exp`/`exp-ksu` with the NDK and fetches the official KernelSU v3.3.1 LKM and
-manager APK. Output: `DitingTempRoot.apk`, signed with the generated debug
-keystore.
+manager APK. It also embeds the current git commit (`HEAD`, first 12 hex
+digits) in the APK; the app prints it as the first log line,
+`[*] App commit: <commit>`. Output: `DitingTempRoot.apk`, signed with the
+generated debug keystore.
 
 ## Install
 

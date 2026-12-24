@@ -147,6 +147,20 @@ rm -f "$BUILD/res.zip"
     --version-name 1.0 \
     "$BUILD/res.zip"
 
+COMMIT=$(git -C "$ROOT/.." rev-parse --short=12 HEAD 2>/dev/null || true)
+[ -n "$COMMIT" ] || COMMIT=unknown
+echo "[*] build commit: $COMMIT"
+mkdir -p "$BUILD/gen/com/kris/cve99491"
+cat > "$BUILD/gen/com/kris/cve99491/BuildInfo.java" <<EOF
+package com.kris.cve99491;
+
+final class BuildInfo {
+    static final String COMMIT = "$COMMIT";
+
+    private BuildInfo() {}
+}
+EOF
+
 echo "[*] javac"
 rm -rf "$BUILD/classes"
 mkdir -p "$BUILD/classes"
