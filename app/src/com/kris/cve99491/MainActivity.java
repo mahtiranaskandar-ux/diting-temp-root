@@ -879,7 +879,7 @@ public class MainActivity extends Activity {
         lay.addView(eDelay);
         TextView nDelay = new TextView(this);
         nDelay.setText("Extra wait after spray drain (0..500); "
-                + "direct_uaf_write already waits 150 ms internally.");
+                + "direct_uaf_write already waits briefly after the trigger.");
         lay.addView(nDelay);
 
         String curDelay = getPref(K_PATCH_DELAY, DEF_PATCH_DELAY);
