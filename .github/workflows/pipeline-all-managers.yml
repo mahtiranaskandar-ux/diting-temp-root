@@ -7,6 +7,11 @@ on:
         description: 'App code branch'
         required: true
         default: 'feat/multi-manager'
+      commit:
+        description: 'App code commit SHA to build (empty = latest commit of branch)'
+        required: false
+        default: ''
+        type: string
       manager_branch:
         description: 'Managers data branch'
         required: true
@@ -63,5 +68,6 @@ jobs:
     uses: ./.github/workflows/build-apk-all-managers.yml
     with:
       branch: ${{ inputs.branch }}
+      commit: ${{ inputs.commit }}
       manager_branch: ${{ inputs.manager_branch }}
     secrets: inherit

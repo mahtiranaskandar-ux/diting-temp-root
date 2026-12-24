@@ -7,6 +7,11 @@ on:
         description: 'App code branch (contains app/, tool/, ksu/, port/)'
         required: true
         default: 'feat/multi-manager'
+      commit:
+        description: 'App code commit SHA to build (empty = latest commit of branch)'
+        required: false
+        default: ''
+        type: string
       manager_branch:
         description: 'Managers data branch (contains managers/)'
         required: true
@@ -16,6 +21,10 @@ on:
       branch:
         type: string
         required: true
+      commit:
+        type: string
+        required: false
+        default: ''
       manager_branch:
         type: string
         required: true
@@ -31,7 +40,7 @@ jobs:
       - name: Checkout app code
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.branch }}
+          ref: ${{ inputs.commit || inputs.branch }}
           fetch-depth: 0
 
       - name: Checkout managers data
@@ -237,7 +246,7 @@ jobs:
           grep -E '^SYMS_SHA=' app/build.sh
 
       - name: Commit ko-syms + SYMS_SHA update (if any)
-        if: steps.ko_syms.outputs.added != '0'
+        if: steps.ko_syms.outputs.added != '0' && inputs.commit == ''
         run: |
           set -euo pipefail
           git config user.name  "github-actions[bot]"
