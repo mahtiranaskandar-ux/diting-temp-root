@@ -27,7 +27,7 @@ via `patch.py` (every substitution is asserted), then builds:
 - `build/exp` — patched chain, KernelSU disabled (`-DDITING_NO_KSU`)
 - `build/exp-ksu` — same chain, KernelSU late-load enabled
 - `build/poc` — unmodified wacom UAF PoC
-- `build/leakgen` — unmodified leak harness
+- `build/leakgen` — patched leak harness (argv validated, poll/IO checked)
 
 ## KSU assets
 

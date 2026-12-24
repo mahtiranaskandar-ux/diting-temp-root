@@ -25,7 +25,7 @@
  *                                        GET_REPORT ids 1..16 so probe
  *                                        completes while START and the probe
  *                                        request stay resident in outq[]
- *   leakgen <rdesc> <hold_ms> <mode> <magic> <off>
+ *   leakgen <rdesc> <hold_ms> [noread] [magic] [off]
  *                                        + write magic (32-bit) at data[off]
  *
  * Queue layout is observable through the same primitive: the 4-byte read at

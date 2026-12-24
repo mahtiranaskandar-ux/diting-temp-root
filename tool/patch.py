@@ -3662,6 +3662,12 @@ out:
         die("leakgen include block not found")
     l = l.replace(_old, _new)
 
+    _old = " *   leakgen <rdesc> <hold_ms> <mode> <magic> <off>\n"
+    _new = " *   leakgen <rdesc> <hold_ms> [noread] [magic] [off]\n"
+    if l.count(_old) != 1:
+        die("leakgen header usage block not found")
+    l = l.replace(_old, _new)
+
     _old = """    if (noread) {
         /* Reply without reading: report ids are a simple incrementing counter,
          * so ids 1..16 cover the probe request.  Queued events stay in outq[]
