@@ -171,6 +171,52 @@ The full derivation, including the 5.15→5.10.246 mapping and the KSU symbol
 table, is in [`port/REPORT.md`](port/REPORT.md) and
 [`ksu/REPORT.md`](ksu/REPORT.md) (both in Chinese).
 
+## `exp.c` / `patch.py` development report
+
+`tool/src/exp.c` is generated source, not the place to edit. `tool/patch.py`
+reads the pristine 5.15 reference in `upstream/CVE-2026-99491/`, copies it into
+`tool/src/`, and applies asserted transformations (`count(...) == 1`; any
+missing or duplicated anchor aborts generation). `tool/build.sh` runs
+`patch.py` before every build, so edits made only to `tool/src/exp.c` are
+overwritten on the next build. The same generator writes `poc.c`,
+`ko_patch.c`, `ksu_boot.c`, `ksu_boot.h`, and `leakgen.c`.
+
+As of commit `606471e`, `tool/patch.py` is 4,808 lines long and touched by 48
+commits; the generated `tool/src/exp.c` is 3,309 lines across 42 commits
+(including the initial 2,363-line release).
+
+| Period | Key commits | Development |
+|---|---|---|
+| 2026-12-12 | `e99fdc6` | Initial port: 1,245-line `patch.py` plus 2,363-line `exp.c`; rewrites diting 5.10.246 symbol addresses, `input_dev` offsets, cred/blob/AVC allocation sites, and injects the in-process root command server. |
+| 2026-12-16 | `5467eb9` | KernelSU-Next v3.4.2 support, `GRANT_ROOT` before userspace install/late-load, and four extra symbols; generator grows to 1,278 lines. |
+| 2026-12-17–18 | `3cdb42d`, `24c146d`, `8ff171e`, `75d365a`, `fce4e8f`, `e73e7ef`, `8d6ade8`, `c90e51d`, `456e917`, `7349938`, `9ba1d50` | Spray draining before writes and 16384/1200 defaults, `--cpu` range/list bitmask affinity inherited by the child, all-CPU trace reads with deduplicated cred pointers, direct `execv` `ksud` loading, four AVC retries, and timing probes; generator reaches 1,582 lines. |
+| 2026-12-19 | `3899689`, `5c86d80`, `6f68e74`, `d4989c0`, `21f90b4`, `9c6878b`, `e4a582d`, `d59f6c2`, `582c484`, `f44377f`, `2501c35`, `b6e31de` | Multi-candidate AVC collection, CPU pinning/single-CPU trace read, regenerated dynamic manager lookup, shorter trace windows, all-candidate sweep and revert, proof-file retention, newest-candidate mode, `--patch-delay`, and `--avc-mode`/`--attempts`; generator reaches 1,799 lines. |
+| 2026-12-22–23 | `9e1aa92`, `316dcbf`, `f0125ef`, `872e84f`, `062e75b`, `e593b07` | Honors `--attempts`, adds hybrid `--avc-schedule` stages and per-stage delays, adds `--ksud-mode` carried through `ksu.cfg`, and uses exact `nanosleep` delay handling; generator reaches 1,911 lines. |
+| 2026-12-23–24 | `10edb58`, `8d729a7`, `c7e4f5f`, `e9f6b6a`, `c80af9a`, `6be26f4`, `057118a`, `a7f2b1f`, `9ffd6db`, `54c2a88`, `81f7e1a`, `b2cc9e5`, `0a420cc` | Large source-audit hardening (`10edb58`: bounds/varargs checks, error propagation, loader and parser hardening; dead `vuln_precheck.h` removed), round timing and 0 ms delay support, full spray drain without the 10-read cap, `leakgen` argument validation, newest rotation/retry, preserved abort paths, CPU pin verification/read-back, mask restore, and percan abort; generator reaches 4,705 lines and `exp.c` 3,193 lines. |
+| 2026-12-25 | `dba167e`, `aaa1a65`, `4069946` | Restores the CPU mask before reclaim spray (`dba167e`); moves hybrid schedules to one attempt per stage with cached candidates (`aaa1a65`) and then fresh candidates per stage with invalidation of used candidates (up to five trigger attempts, `4069946`); final `patch.py` 4,808 lines and `exp.c` 3,309 lines. |
+
+Early history contains a few commits that edited `tool/src/exp.c` directly
+(for example `48cdfe0` and `62447a5`) before a generator sync in `3899689`
+and `e9f6b6a`; since `tool/build.sh` always regenerates the source set, the
+safe modification path is:
+
+1. Edit the relevant `REPL` entry or asserted replacement block in
+   `tool/patch.py`, or add a new block with an exact anchor and `count`
+   validation.
+2. Run `python3 tool/patch.py` (twice to confirm idempotency) and check the
+   generated `tool/src/exp.c`.
+3. Check syntax with
+   `gcc -fsyntax-only -std=gnu11 -DDITING_NO_KSU -Itool/src tool/src/exp.c tool/src/ko_patch.c tool/src/ksu_boot.c`
+   (omit `-DDITING_NO_KSU` for the `exp-ksu` path).
+4. Run `sh tool/build.sh` to produce `tool/build/exp` and `exp-ksu`, then
+   `sh scripts/fetch-assets.sh` to update `app/assets/`, and `sh app/build.sh`
+   to repackage the APK.
+
+`-DDITING_NO_KSU` excludes the KernelSU portions of `exp.c` from `exp`;
+`exp-ksu` builds without that define. Common exploit changes therefore affect
+both binaries, while changes inside the `#ifndef DITING_NO_KSU` blocks affect
+only `exp-ksu`.
+
 ## Verified result (2026-12-12, garnet)
 
 | Step | Result |
