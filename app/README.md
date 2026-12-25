@@ -130,7 +130,7 @@ one tap.
   `606471e`) used KernelSU-Next v3.4.2 with manager `com.rifsxd.ksunext`,
   `--avc-mode newest`, and `--ksud-mode late-load`; it completed with module
   live, `su` uid 0, and SELinux Enforcing. Details are in
-  [`../port/garnet-5.10.246.md`](../port/garnet-5.10.246.md).
+  [`../garnet-docs/garnet-5.10.246.md`](../garnet-docs/garnet-5.10.246.md).
 - The device owner confirms all updates on the `manager-update` branch work
   on garnet (BakaSU, FinaSU, NovaSU/Nova, KernelSU, KernelSU-Next). Only the
   KernelSU-Next v3.4.2 late-load run has a detailed log checked in here.

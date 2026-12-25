@@ -11,9 +11,9 @@ kallsyms dump and a separate garnet offset profile are present, and the
 profile's call sites were cross-checked against the garnet ELF. **All
 recorded success/failure logs are from garnet** (Redmi Note 13 Pro 5G),
 including the 2026-12-12 initial run and the 2026-12-25 KernelSU-Next v3.4.2
-run at commit `606471e`; see the root [`README.md`](../README.md). The garnet
-profile is therefore `verified: 1` with both runtime records. Diting remains a
-static port with no on-device log.
+run at commit `606471e`; see the run records below. The garnet profile is
+therefore `verified: 1` with both runtime records. Diting remains a static
+port with no on-device log.
 
 ## Device identity
 
@@ -35,7 +35,7 @@ The kernel release string is identical to the diting target.
 
 ## Kernel artifact
 
-- File: [`garnet-5.10.246.kallsyms.txt`](garnet-5.10.246.kallsyms.txt)
+- File: [`garnet-5.10.246.kallsyms.txt`](../port/garnet-5.10.246.kallsyms.txt)
 - Provenance: extracted by the garnet device owner from the garnet
   `vmlinux.elf` kernel ELF (commit `4a6b153`)
 - Entries: 143,274 symbol lines
@@ -48,8 +48,8 @@ Two profiles exist so neither device's status hides the other:
 
 | Profile | Scope | `verified` |
 |---|---|---|
-| [`diting-5.10.246.profile.json`](diting-5.10.246.profile.json) | Redmi K50 Ultra / diting static derivation from diting ELF symbols and disassembly | `0` (no diting device log recorded) |
-| [`garnet-5.10.246.profile.json`](garnet-5.10.246.profile.json) | Redmi Note 13 Pro 5G / garnet shared 5.10.246 offsets with ELF evidence, 2026-12-12 and 2026-12-25 runtime checks, and `garnet_evidence` | `1` (device-verified on garnet) |
+| [`diting-5.10.246.profile.json`](../port/diting-5.10.246.profile.json) | Redmi K50 Ultra / diting static derivation from diting ELF symbols and disassembly | `0` (no diting device log recorded) |
+| [`garnet-5.10.246.profile.json`](../port/garnet-5.10.246.profile.json) | Redmi Note 13 Pro 5G / garnet shared 5.10.246 offsets with ELF evidence, 2026-12-12 and 2026-12-25 runtime checks, and `garnet_evidence` | `1` (device-verified on garnet) |
 
 The garnet profile carries the same offset/constant values as the diting
 profile because the two devices report the same kernel release and the
@@ -90,37 +90,56 @@ Limits of this evidence:
   `--ksud-mode finit_module` userspace-install branch still need their own
   on-device log before being called verified.
 
-## Latest device run (2026-12-25, commit `606471e`)
+## Verified results
 
-- App commit `606471ef95be8327b2f806856f41b0fdc88d55a0`; manager
-  `kernelsu-next` (`com.rifsxd.ksunext`, version reported
-  `v3.4.2-412-g637c18ba`).
-- The app selected `com.rifsxd.ksunext`, extracted
-  `lib/arm64-v8a/libksud.so` (8,924,688 bytes), and verified SHA-256 for
-  `exp-ksu`, `ksu-a12.ko`, `ko-syms-5.10.246-diting.txt`, `ksu-pkg.txt`, and
-  `libksud.so`.
+All success and failure logs in this repository were produced on the garnet
+device (Redmi Note 13 Pro 5G); no diting device log exists.
+
+### 2026-12-12 (initial KernelSU v3.3.1 path)
+
+| Step | Result |
+|---|---|
+| `Check` at uptime 80 s | garnet, uid 2000, `u:r:shell:s0`, Enforcing, tracefs + uhid writable |
+| First `Root + KernelSU` at ~90 s uptime | **panic/reboot** during the credential stage — the reclaim-miss risk is real |
+| Retry at uptime 633 s, no other root apps | **SUCCESS** |
+| Proof | `su -c id` → `uid=0(root) ... u:r:ksu:s0`; `getenforce` → `Enforcing`; `kernelsu` Live in `/proc/modules` |
+| Root command | `/system/bin/id` through the live rootserver, `rc=0` |
+
+Screenshot: [`docs/screenshot-success.png`](../docs/screenshot-success.png).
+
+### 2026-12-25 (commit `606471e`, KernelSU-Next v3.4.2)
+
+App commit `606471ef95be8327b2f806856f41b0fdc88d55a0`
+(`[*] App commit: 606471ef95be`), manager `kernelsu-next`
+(`com.rifsxd.ksunext`, installed version reported `v3.4.2-412-g637c18ba`).
+
+| Step | Result |
+|---|---|
+| Manager / assets | App selected `com.rifsxd.ksunext`, extracted `lib/arm64-v8a/libksud.so` (8,924,688 bytes), and pushed `exp-ksu`, `ksu-a12.ko`, symbol table, `ksu-pkg.txt`, and `libksud.so` with SHA-256 checks passed |
+| First tap | Preflight blocked with `Shizuku permission is not granted` — aborted before any kernel touch |
+| Permission + preflight | `Check` requested Shizuku permission and got `GRANTED`; next preflight passed with boot `0743f9a8-eb8a-4bcd-8dbe-e331771e01ea`, uptime 127 s, SELinux Enforcing |
+| Command | `exp-ksu --spread 16384 1200 --cpu 0-7 --patch-delay 30 --avc-mode newest --attempts 4 --ksud-mode late-load --syms /data/local/tmp/ko-syms-5.10.246-diting.txt` |
+| Leak / credentials | `worker.func = 0xffffffd79d83eaf8`, slide `0x1794000000`; all-CPU trace produced 2 cred candidates; euid oracle hit candidate 1/2 on try 1 |
+| AVC | `newest` mode with 1 candidate; round 1 succeeded after 77 ms (AVC total 2718 ms); shell `setenforce` granted |
+| KernelSU LKM | `PATCHED=243 MISSING=0 VERMAGIC=5.10.246-android12-9-00021-gc9ff65e4f0d7-ab15866348 SMP preempt mod_unload modversions aarch64`; `[ksu] finit_module=0 errno=0 enforce=1`; module live |
+| KernelSU userspace | `GRANT_ROOT ioctl: rc=0`; `/data/adb/ksud late-load --kmi android12-5.10`; `userspace failures=0 module=1 enforce=1`; `KSU_DONE rc=0` |
+| Proof | Child/rootserver `uid=0 euid=0 ctx=u:r:ksu:s0`; `su` → uid 0; `getenforce` → `Enforcing`; `kernelsu 507904 0 - Live ... (O)` in `/proc/modules`; `exp exit code=0`; app `SUCCESS`; `su_uid0=true su_enforce=true module_loaded=true` |
+
+Notes:
+
 - An initial tap stopped at preflight because Shizuku permission was not yet
   granted (before any kernel touch). `Check` requested permission, the dialog
   was granted, and the next preflight passed at uptime 127 s with boot
   `0743f9a8-eb8a-4bcd-8dbe-e331771e01ea` and SELinux Enforcing.
-- Command: `exp-ksu --spread 16384 1200 --cpu 0-7 --patch-delay 30
-  --avc-mode newest --attempts 4 --ksud-mode late-load --syms
-  /data/local/tmp/ko-syms-5.10.246-diting.txt`.
-- Leak/credentials: `worker.func = 0xffffffd79d83eaf8`, slide
-  `0x1794000000`; all-CPU traces gave 2 cred candidates; euid oracle hit
-  candidate 1/2 on try 1; caps and uid 0 applied.
-- AVC: `newest` candidate 1, round 1 succeeded after 77 ms (AVC total
-  2718 ms); shell `setenforce` granted.
-- KernelSU: `PATCHED=243 MISSING=0` against the 275-entry shared table;
-  `finit_module=0`, module live, `GRANT_ROOT ioctl rc=0`, `/data/adb/ksud
-  late-load --kmi android12-5.10`, `userspace failures=0 module=1 enforce=1`,
-  `KSU_DONE rc=0`; `su` uid 0, Enforcing, `exp exit code=0`, app `SUCCESS`.
 - Manager compatibility (device-owner confirmation): all manager updates on
   the `manager-update` branch work on garnet for all five bundled managers —
   BakaSU (`com.resukisu.resukisu`), FinaSU (`me.yuki.fina`), NovaSU/Nova
   (`com.sukisu.nova`), KernelSU (`me.weishu.kernelsu`), and KernelSU-Next
   (`com.rifsxd.ksunext`). Only the KernelSU-Next run above has a detailed log
   stored here.
+- Still without a separate on-device log: multi-stage/hybrid `--avc-schedule`
+  combinations and the `--ksud-mode finit_module` userspace-install branch.
+  Do not mark those specific paths as device-verified until a log is saved.
 
 ## Shared symbol assets
 

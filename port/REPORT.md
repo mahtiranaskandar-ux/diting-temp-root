@@ -3,9 +3,9 @@
 > **设备归属更正**：仓库中所有成功/失败日志及 2026-12-12 的“真机检查”均来自
 > Redmi Note 13 Pro 5G（`garnet` / 2312DRA50G），不是 diting。本文下面的静态
 > 推导和符号地址仍针对 diting 的 5.10.246 vmlinux；diting 没有真机运行日志。
-> 运行时记录见根 `README.md` 与 `port/garnet-5.10.246.md`。
+> 运行时记录见根 `garnet-docs/garnet-5.10.246.md`。
 
-> 注：本文是移植阶段的技术记录；`artifacts/` 与真机日志未随仓库分发，最终真机结果见根 `README.md`。
+> 注：本文是移植阶段的技术记录；`artifacts/` 与真机日志未随仓库分发，最终真机结果见根 `README.md` 与 `garnet-docs/garnet-5.10.246.md`。
 
 - 日期：2026-12-12
 - 目标：Redmi K50 Ultra / `diting` / 22081212C，内核 `5.10.246-android12-9-00021-gc9ff65e4f0d7-ab15866348`（2026-07-14 构建），HyperOS `OS3.0.4.0.VLFCNXM`

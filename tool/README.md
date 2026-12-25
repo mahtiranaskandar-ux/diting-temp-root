@@ -108,5 +108,5 @@ earlier ~90 s attempt panicked. The same CLI accepts `diting` or `garnet`;
   non-Enforcing target.
 
 Garnet metadata and the checked-in symbol dump:
-[`../port/garnet-5.10.246.md`](../port/garnet-5.10.246.md). All recorded
+[`../garnet-docs/garnet-5.10.246.md`](../garnet-docs/garnet-5.10.246.md). All recorded
 success/failure logs and the end-to-end verification above are from garnet.
