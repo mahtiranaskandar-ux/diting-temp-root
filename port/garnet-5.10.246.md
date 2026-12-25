@@ -115,11 +115,12 @@ Limits of this evidence:
   `finit_module=0`, module live, `GRANT_ROOT ioctl rc=0`, `/data/adb/ksud
   late-load --kmi android12-5.10`, `userspace failures=0 module=1 enforce=1`,
   `KSU_DONE rc=0`; `su` uid 0, Enforcing, `exp exit code=0`, app `SUCCESS`.
-- Manager compatibility (device-owner report): the same flow works with
-  all five bundled managers — BakaSU (`com.resukisu.resukisu`), FinaSU
-  (`me.yuki.fina`), NovaSU/Nova (`com.sukisu.nova`), KernelSU
-  (`me.weishu.kernelsu`), and KernelSU-Next (`com.rifsxd.ksunext`). Only the
-  KernelSU-Next run above has a detailed log stored here.
+- Manager compatibility (device-owner confirmation): all manager updates on
+  the `manager-update` branch work on garnet for all five bundled managers —
+  BakaSU (`com.resukisu.resukisu`), FinaSU (`me.yuki.fina`), NovaSU/Nova
+  (`com.sukisu.nova`), KernelSU (`me.weishu.kernelsu`), and KernelSU-Next
+  (`com.rifsxd.ksunext`). Only the KernelSU-Next run above has a detailed log
+  stored here.
 
 ## Shared symbol assets
 

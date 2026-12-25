@@ -131,9 +131,9 @@ one tap.
   `--avc-mode newest`, and `--ksud-mode late-load`; it completed with module
   live, `su` uid 0, and SELinux Enforcing. Details are in
   [`../port/garnet-5.10.246.md`](../port/garnet-5.10.246.md).
-- The device owner reports all bundled managers work on garnet: BakaSU,
-  FinaSU, NovaSU/Nova, KernelSU, and KernelSU-Next. Only the KernelSU-Next
-  v3.4.2 late-load run has a detailed log checked in here.
+- The device owner confirms all updates on the `manager-update` branch work
+  on garnet (BakaSU, FinaSU, NovaSU/Nova, KernelSU, KernelSU-Next). Only the
+  KernelSU-Next v3.4.2 late-load run has a detailed log checked in here.
 - If a run fails, **reboot**. Do not retry on the same boot; the app does not
   retry automatically.
 - A reclaim miss can panic the device. This happened on the first test run at
