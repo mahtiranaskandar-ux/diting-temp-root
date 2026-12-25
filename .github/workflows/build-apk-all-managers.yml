@@ -6,7 +6,26 @@ on:
       branch:
         description: 'App code branch (contains app/, tool/, ksu/, port/)'
         required: true
+        type: choice
         default: 'feat/multi-manager'
+        options:
+          - 'feat/avc-cpu-robust'
+          - 'feat/avc-multicand'
+          - 'feat/avc-newest-cand'
+          - 'feat/avc-retry'
+          - 'feat/fix-proof-and-ksud'
+          - 'feat/multi-manager'
+          - 'feat/spray-multicpu'
+          - 'feat/support-garnet'
+          - 'feat/timing-affinity-hardening'
+          - 'feat/timing-no-81f7e1a'
+          - 'feat/ui-avc-mode'
+          - 'feat/ui-run-params'
+          - 'fix/avc-hybrid-fallback'
+          - 'fix/source-audit-fixes'
+          - 'fix/uaf-spray-all-cpus'
+          - 'main'
+          - 'manager-update'
       commit:
         description: 'App code commit SHA to build (empty = latest commit of branch)'
         required: false

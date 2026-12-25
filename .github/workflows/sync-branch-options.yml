@@ -1,0 +1,58 @@
+name: Sync App code branch options
+
+# GitHub Actions has no dynamic dropdown for workflow_dispatch inputs.
+# Refresh the static `type: choice` branch lists in the all-managers
+# workflows from the current remote branches, and commit only those files.
+on:
+  workflow_dispatch:
+  # Keep choices fresh when branches are created or deleted; the script only
+  # rewrites the two workflow files when the remote branch set changed.
+  create:
+  delete:
+  schedule:
+    - cron: '17 3 * * *'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/pipeline-all-managers.yml'
+      - '.github/workflows/build-apk-all-managers.yml'
+      - 'scripts/sync-branch-options.py'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-branch-options-main
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Refresh workflow_dispatch branch choices
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Sync branch choices from origin
+        run: |
+          set -euo pipefail
+          python3 scripts/sync-branch-options.py
+          git diff --check
+
+      - name: Commit updated workflows (if any)
+        run: |
+          set -euo pipefail
+          git add .github/workflows/pipeline-all-managers.yml \
+                  .github/workflows/build-apk-all-managers.yml
+          if git diff --cached --quiet; then
+            echo "[+] branch options already up to date"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore(ci): sync App code branch options"
+          git push origin HEAD:main
