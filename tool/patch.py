@@ -3728,8 +3728,9 @@ static int pin_cpu_preferred(int pref, const cpu_set_t *allowed,
         (void)set_ksu_label(KSU_KSud);
         return 0;
     }
-    /* diting: run.sh pushes the official v3.3.1 libksud.so so the userspace
-     * can be installed even when no manager APK is present. */
+    /* diting/garnet: run.sh and the app push the libksud.so matching the
+     * selected manager so the userspace can be installed even when no
+     * manager APK is present. */
     if (file_size(KSU_KSDSRC) > 0) {
         if (copy_file(KSU_KSDSRC, KSU_KSud, 0755) != 0) {
             printf("[-] ksu: cannot copy %s\n", KSU_KSDSRC);
@@ -3914,9 +3915,9 @@ static int ensure_ksud(void)
     char apk[512] = "", lib[600];
     char *slash;
 
-    /* diting: the app pushes the libksud.so matching the active manager.
-     * Refresh /data/adb/ksud from it first so switching managers cannot
-     * load the new kernelsu.ko with a stale userspace. */
+    /* diting/garnet: the app pushes the libksud.so matching the active
+     * manager.  Refresh /data/adb/ksud from it first so switching managers
+     * cannot load the new kernelsu.ko with a stale userspace. */
     if (file_size(KSU_KSDSRC) > 0) {
         if (copy_file(KSU_KSDSRC, KSU_KSud, 0755) != 0) {
             printf("[-] ksu: cannot copy %s\n", KSU_KSDSRC);

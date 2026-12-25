@@ -1,10 +1,11 @@
 #!/bin/sh
-# diting-only runner.  Hard-refuses any other adb serial.
+# diting / garnet runner.  Device gate accepts only ro.product.device
+# diting or garnet and refuses any other adb serial or product.
 # Usage: run.sh check|leak|full|root|ksu|rootcmd|quitroot|poc [args...]
 set -u
 
 if [ -z "${DITING_SERIAL:-}" ]; then
-    echo "[-] set DITING_SERIAL to the adb serial of the diting device" >&2
+    echo "[-] set DITING_SERIAL to the adb serial of the diting or garnet device" >&2
     echo "    e.g. DITING_SERIAL=0123456789ABCDEF sh run.sh check" >&2
     exit 2
 fi
@@ -30,8 +31,8 @@ SPRAY_COUNT=${DITING_SPRAY:-16384}
 SPREAD_MS=${DITING_SPREAD_MS:-1200}
 TS=$(date +%Y%m%d-%H%M%S)
 
-# Hard safety gate: the selected adb device must report product "diting"
-# (checked in main(), before any device command).
+# Hard safety gate: the selected adb device must report product "diting" or
+# "garnet" (checked in main(), before any device command).
 
 mkdir -p "$LOGDIR"
 LOG="$LOGDIR/${1:-none}-$TS.log"
@@ -108,7 +109,7 @@ main() {
 
     state=$(adb -s "$SERIAL" get-state 2>/dev/null || true)
     if [ "$state" != "device" ]; then
-        echo "[-] diting ($SERIAL) is not in 'device' state (got: ${state:-none})"
+        echo "[-] device ($SERIAL) is not in 'device' state (got: ${state:-none})"
         return 1
     fi
     prod=$(timeout 10 adb -s "$SERIAL" shell getprop ro.product.device 2>/dev/null | tr -d '\r')
@@ -187,9 +188,10 @@ main() {
         fi
         ;;
     ksu)
-        # Full chain with KernelSU late-load: the child runs finit_module on
-        # the patched android12-5.10 KO, restores Enforcing, installs ksud and
-        # GRANT_ROOT.  The in-process rootserver still comes up afterwards.
+        # Full chain with KernelSU module loading: the child runs finit_module
+        # (default) on the patched android12-5.10 KO, restores Enforcing, moves
+        # ksud userspace into place, runs GRANT_ROOT and finishes ksud
+        # install/late-load.  The in-process rootserver still comes up after.
         [ -x "$BUILD/exp-ksu" ] || { echo "[-] run build.sh first (exp-ksu)"; return 1; }
         require_enforcing || return 1
         require_settled || return 1

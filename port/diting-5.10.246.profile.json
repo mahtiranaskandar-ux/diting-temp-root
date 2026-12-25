@@ -3,7 +3,7 @@
  "cve": "CVE-2026-99491",
  "release": "5.10.246-android12-9-00021-gc9ff65e4f0d7-ab15866348",
  "arch": "arm64",
- "label": "Redmi K50 Ultra (diting, 22081212C) Xiaomi 5.10.246 vendor kernel - derived from vmlinux .symtab + disassembly, NOT device-verified",
+ "label": "Redmi K50 Ultra (diting, 22081212C) Xiaomi 5.10.246 vendor kernel - derived from vmlinux .symtab + disassembly, NOT device-verified (all recorded device logs are from garnet)",
  "verified": 0,
  "page_size": 4096,
  "sym_uhid_worker": "0xffffffc00983eaf8",
@@ -230,16 +230,5 @@
   "input_handle_events_off": "struct input_handle (5.10) is {private, open, name, dev, handler, d_node, h_node}; there is no events field at +0x28 (that is d_node).",
   "sym_ihe_default": "6.18 KCFI default-handler symbol; CONFIG_CFI_CLANG on diting is classic CFI, input_handle_event is static and called directly.",
   "rq_layout_anomaly": "Observed struct mutex size is 0x30 on this build (input_dev mutex 0x208..0x238; uhid report_lock 0x1290..0x12c0), which is why selinux_state avc sits at 0x48; only offsets used by the chain are recorded."
- },
- "runtime_checks": {
-  "checked_on": "2026-12-12",
-  "device": "diting / 22081212C",
-  "method": "adb shell od -An -tx8 /proc/self/auxv (read-only)",
-  "hwcap2": 139649,
-  "hwcap2_mte_bit18": false,
-  "mte_exposed": false,
-  "kasan_hw_tags_active": false,
-  "kasan_note": "HWCAP2_MTE (bit 18) is clear, so system_supports_mte() is false and kasan_init_hw_tags() returns early. CONFIG_KASAN_HW_TAGS is inert on this boot. /proc/cmdline, /proc/bootconfig and dmesg are permission-denied to the shell domain, so those sources could not be consulted.",
-  "kfence": "CONFIG_KFENCE=y sample_interval=500 remains; low-probability sampling may still report a stale input_dev access."
  }
 }

@@ -1,5 +1,13 @@
 # KernelSU LKM 符号表 — diting (5.10.246-android12-9)
 
+> **当前状态说明**：本文记录最初的 KernelSU 官方 v3.3.1 移植阶段（226 个未定义
+> 符号 + `init_cred`，共 227 行，KO/APK 的 SHA-256 和解析过程均针对 v3.3.1）。
+> 当前运行时已迁移到 KernelSU-Next v3.4.2，`ko_syms_5.10.246-diting.txt` 已扩充为
+> 275 条（由多管理器任务自动补入 BakaSU 等管理器所需符号；所有 275 条在 diting 与
+> garnet 的 kallsyms 中均解析到相同地址），`scripts/fetch-assets.sh` 和
+> `app/build.sh` 的固定 URL/SHA-256 也已改为 v3.4.2。下文的数量、下载链接与验证
+> 结果仅适用于 v3.3.1 初始阶段，不应作为当前 v3.4.2 运行时资产的校验依据。
+
 > 注：本文是符号表生成阶段的技术记录；`work/`、`artifacts/` 与下载的二进制未随仓库分发。符号表本身在 `ko_syms_5.10.246-diting.txt`。
 
 生成对象：Redmi K50 Ultra（diting），内核

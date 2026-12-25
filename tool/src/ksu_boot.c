@@ -368,9 +368,9 @@ static int ensure_ksud(void)
     char apk[512] = "", lib[600];
     char *slash;
 
-    /* diting: the app pushes the libksud.so matching the active manager.
-     * Refresh /data/adb/ksud from it first so switching managers cannot
-     * load the new kernelsu.ko with a stale userspace. */
+    /* diting/garnet: the app pushes the libksud.so matching the active
+     * manager.  Refresh /data/adb/ksud from it first so switching managers
+     * cannot load the new kernelsu.ko with a stale userspace. */
     if (file_size(KSU_KSDSRC) > 0) {
         if (copy_file(KSU_KSDSRC, KSU_KSud, 0755) != 0) {
             printf("[-] ksu: cannot copy %s\n", KSU_KSDSRC);

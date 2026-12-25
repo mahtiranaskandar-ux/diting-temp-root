@@ -4,7 +4,7 @@
 # Toolchain: Android SDK build-tools 34.0.0 + platforms/android-34 + JDK 21.
 # Shizuku AARs are fetched from Maven Central and pinned by SHA-256.
 # The exploit binaries in assets/ are built from tool/; KSU artifacts are
-# fetched from the official KernelSU v3.3.1 release by fetch-assets.sh.
+# fetched from the pinned KernelSU-Next v3.4.2 release by fetch-assets.sh.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")" && pwd)

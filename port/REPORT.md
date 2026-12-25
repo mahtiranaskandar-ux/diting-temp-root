@@ -1,5 +1,10 @@
 # CVE-2026-99491 → diting (Redmi K50 Ultra) 5.10.246 profile report
 
+> **设备归属更正**：仓库中所有成功/失败日志及 2026-12-12 的“真机检查”均来自
+> Redmi Note 13 Pro 5G（`garnet` / 2312DRA50G），不是 diting。本文下面的静态
+> 推导和符号地址仍针对 diting 的 5.10.246 vmlinux；diting 没有真机运行日志。
+> 运行时记录见根 `README.md` 与 `port/garnet-5.10.246.md`。
+
 > 注：本文是移植阶段的技术记录；`artifacts/` 与真机日志未随仓库分发，最终真机结果见根 `README.md`。
 
 - 日期：2026-12-12
@@ -50,7 +55,7 @@ diting 的 `CONFIG_CFI_CLANG=y` 是经典 `.cfi_jt`，不是 KCFI；`kcfi_*` / `
 - **spray 不用改**：`SPRAY_LEN=1664` 仍正确。`__alloc_skb` 计算 `(1664+0x1bf)&~63 = 2048`（kmalloc-2048，与 1584 字节的 `input_dev` 同一 cache）；`sizeof(skb_shared_info)=384`（`__alloc_skb` 里的 `ksize-0x180`），数据区正好 1664；`unix_stream_sendmsg` 在对象偏移 0 处拷贝（无 `skb_reserve`）。保持 1664 / 24 pairs / 4096 / 300 ms。
 - **descriptor 注意**：用 exp 的 `TOUCHONOFF`（0x0454）pad descriptor，report `{0x02,0x02}`，写入字是 `05 00 0e 00 00 00 00 00`。PoC 的 `MUTE_DEVICE` descriptor 会得到 value 1（`is_touch_on` 初值为 true），把字变成 `…01 00…`，破坏 reference 的 cap/AVC 常量。
 
-## 真机检查（2026-12-12，adb shell，只读）
+## 真机检查（2026-12-12，实际设备为 garnet，adb shell，只读）
 
 - `AT_HWCAP2 = 0x22181`，**bit 18（`HWCAP2_MTE`）为 0** → MTE 未暴露 → `system_supports_mte()` 为 false → `kasan_init_hw_tags()` 提前返回 → **CONFIG_KASAN_HW_TAGS 实际未启用**。此前标记的“最大阻塞点”解除。
 - `/proc/cmdline`、`/proc/bootconfig`、`dmesg` 对 shell 都是 Permission denied，无法从这些来源复核；auxv 是决定性证据。

@@ -1,10 +1,10 @@
 #!/bin/sh
-# Populate app/assets/ from source and the official KernelSU v3.3.1 release.
+# Populate app/assets/ from source and the pinned KernelSU-Next v3.4.2 release.
 #
 #   assets/exp, assets/exp-ksu        built by ../tool/build.sh
 #   assets/ko-syms-...txt             copied from ../ksu/
-#   assets/ksu-a12.ko                 official LKM (GPL-3.0, not vendored)
-#   assets/libksud.so                 extracted from the official manager APK
+#   assets/ksu-a12.ko                 KernelSU-Next LKM (GPL-3.0, not vendored)
+#   assets/libksud.so                 extracted from the KernelSU-Next manager APK
 #
 # Nothing from KernelSU is committed to this repository.  The downloads are
 # pinned by SHA-256 and cached outside the tree.
@@ -68,7 +68,7 @@ chmod 755 "$ASSETS/exp" "$ASSETS/exp-ksu"
     || fail "missing $KSU/ko_syms_5.10.246-diting.txt"
 cp -f "$KSU/ko_syms_5.10.246-diting.txt" "$ASSETS/ko-syms-5.10.246-diting.txt"
 
-# Official KernelSU LKM (kept in ksu/ for run.sh and in assets/ for the app).
+# Pinned KernelSU-Next LKM (kept in ksu/ for run.sh and in assets/ for the app).
 download "$KO_URL" "$CACHE/$(basename "$KO_URL")" "$KO_SHA"
 need_sha "$CACHE/$(basename "$KO_URL")" "$KO_SHA"
 cp -f "$CACHE/$(basename "$KO_URL")" "$KSU/lkm-aarch64-android12-5.10_kernelsu.ko"

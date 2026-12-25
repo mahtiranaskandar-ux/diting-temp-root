@@ -1,12 +1,13 @@
-# Diting Temp Root — Android app
+# Diting/Garnet Root — Android app
 
-One-screen Android front end for the diting (Redmi K50 Ultra / 22081212C)
-CVE-2026-99491 temporary-root tool. Everything runs through a **Shizuku
-server started over ADB**, i.e. as uid 2000 / `u:r:shell:s0`. Once Shizuku is
-running, no PC is needed for the exploit itself.
+One-screen Android front end for the CVE-2026-99491 temporary-root tool on
+**diting** (Redmi K50 Ultra / 22081212C) and **garnet** (Redmi Note 13 Pro 5G /
+2312DRA50G). Everything runs through a **Shizuku server started over ADB**
+(i.e. as uid 2000 / `u:r:shell:s0`). Once Shizuku is running, no PC is needed
+for the exploit itself.
 
 - Package: `com.kris.cve99491`
-- App label: **Diting Temp Root**
+- App label: **Diting/Garnet Root**
 - minSdk 26, target/compileSdk 34, Java only (no Gradle, no Kotlin)
 - Memory-only: no boot/system/vendor/recovery writes, no AVB changes,
   nothing survives a reboot.
@@ -32,7 +33,7 @@ sh build.sh
 `build.sh` verifies the pinned KernelSU assets and downloads the Shizuku
 13.1.5 AARs and R8 9.6.1 from Maven. If `assets/` is incomplete it runs
 [`../scripts/fetch-assets.sh`](../scripts/fetch-assets.sh), which builds
-`exp`/`exp-ksu` with the NDK and fetches the official KernelSU v3.3.1 LKM and
+`exp`/`exp-ksu` with the NDK and fetches the pinned KernelSU-Next v3.4.2 LKM and
 manager APK. It also embeds the current git commit (`HEAD`, first 12 hex
 digits) in the APK; the app prints it as the first log line,
 `[*] App commit: <commit>`. Output: `DitingTempRoot.apk`, signed with the
@@ -41,7 +42,7 @@ generated debug keystore.
 ## Install
 
 ```sh
-SERIAL=<your-diting-serial>
+SERIAL=<your-device-serial>
 adb -s "$SERIAL" install -r -t DitingTempRoot.apk
 ```
 
@@ -100,16 +101,18 @@ one tap.
 
 ## Use
 
-1. Launch **Diting Temp Root**. The status box shows the binder, permission,
+1. Launch **Diting/Garnet Root**. The status box shows the binder, permission,
    server uid, API version and SELinux context.
 2. Tap **Check**. It runs `id`, `id -Z`, `getenforce`, uptime, boot_id,
    `ro.product.device`, `/proc/modules`, and probes tracefs and `/dev/uhid`.
+   Preflight accepts `diting` or `garnet` and rejects any other product.
 3. Wait **5–10 minutes after boot** (the app requires uptime ≥ 60 s, but the
    measured reliable window is much later), then tap **Root + KernelSU** and
    confirm **Run once**.
-4. The app pushes the assets, runs
-   `exp-ksu --spread 8192 600 --cpu 0 --syms /data/local/tmp/ko-syms-5.10.246-diting.txt`,
-   then checks `boot_id`, `getenforce`, `/proc/modules`, `su -c id` and
+4. The app pushes the assets and runs `exp-ksu` with the stored Run params
+   (CPU, spray/spread, patch delay, AVC mode/schedule, attempts, ksud mode,
+   and `--syms /data/local/tmp/ko-syms-5.10.246-diting.txt`), then checks
+   `boot_id`, `getenforce`, `/proc/modules`, `su -c id` and
    `su -c getenforce`. It prints **SUCCESS** only if the module is live, `su`
    returns uid 0, and SELinux is Enforcing.
 5. **Run root cmd** sends one command to the live in-process rootserver.
@@ -120,6 +123,10 @@ one tap.
 
 ## Limits
 
+- The device gate accepts `ro.product.device` `diting` or `garnet`. All
+  recorded success/failure logs and end-to-end verification are from garnet;
+  diting remains a static port. Details are in
+  [`../port/garnet-5.10.246.md`](../port/garnet-5.10.246.md).
 - If a run fails, **reboot**. Do not retry on the same boot; the app does not
   retry automatically.
 - A reclaim miss can panic the device. This happened on the first test run at
