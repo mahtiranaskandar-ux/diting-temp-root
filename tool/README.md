@@ -60,10 +60,13 @@ sh run.sh quitroot   # stop the rootserver
 
 `run.sh` requires a settled boot (`sys.boot_completed=1`, uptime ≥ 60 s) and
 defaults to a spray of 16384 messages over 1200 ms. Operationally wait 5–10
-minutes after boot; the measured reliable run was at ~633 s uptime. The same
-CLI accepts `diting` or `garnet`; `DITING_SERIAL` keeps its historical name.
+minutes after boot; garnet runs succeeded at ~633 s and 127 s uptime, but an
+earlier ~90 s attempt panicked. The same CLI accepts `diting` or `garnet`;
+`DITING_SERIAL` keeps its historical name.
 
-## Verified on garnet (2026-12-12)
+## Verified on garnet
+
+### 2026-12-12 (initial KernelSU v3.3.1 run)
 
 - KASLR leak: `worker.func = 0xffffffe346c3eaf8`, slide `0x233d400000`
   (link-time `uhid_device_add_worker.cfi_jt` = `0xffffffc00983eaf8`).
@@ -72,6 +75,24 @@ CLI accepts `diting` or `garnet`; `DITING_SERIAL` keeps its historical name.
   granted. In-process proof: `uid=2000 euid=0`, `ctx=u:r:shell:s0`.
 - KSU module load: `finit_module=0`, `ksud` installed, `GRANT_ROOT rc=0`,
   `su -c id` → `uid=0(root) ... u:r:ksu:s0`, `getenforce` → `Enforcing`.
+
+### 2026-12-25 (commit `606471e`, KernelSU-Next v3.4.2)
+
+- Command: `exp-ksu --spread 16384 1200 --cpu 0-7 --patch-delay 30
+  --avc-mode newest --attempts 4 --ksud-mode late-load --syms
+  /data/local/tmp/ko-syms-5.10.246-diting.txt`; manager `com.rifsxd.ksunext`
+  (`v3.4.2-412-g637c18ba`) was selected and its `libksud.so` extracted from the
+  installed APK, with all asset SHA-256 checks passed.
+- KASLR leak: `worker.func = 0xffffffd79d83eaf8`, slide `0x1794000000`; 2 cred
+  candidates from all-CPU traces; euid oracle hit candidate 1/2 on try 1.
+- AVC: `newest` candidate 1, round 1 succeeded in 77 ms (total 2718 ms);
+  `setenforce` granted.
+- KSU: `PATCHED=243 MISSING=0`, `finit_module=0`, module live,
+  `GRANT_ROOT ioctl rc=0`, `/data/adb/ksud late-load --kmi android12-5.10`,
+  `userspace failures=0`, `EXP exit code=0`, `su` uid 0, `Enforcing`.
+- Preflight note: an earlier tap stopped before kernel touch because Shizuku
+  permission was not granted; after `Check` granted it, the run passed at
+  127 s uptime and succeeded.
 
 ## Safety
 

@@ -37,15 +37,15 @@ ported from the public 5.15 reference to this exact 5.10.246 build.
 | Patch state | vulnerable; the fix first landed in 5.10.275 |
 | SELinux | Enforcing, before and after the run |
 | Persistence | none; KernelSU LKM is memory-only |
-| Verified | 2026-12-12 on a retail `garnet` device with a locked bootloader (all recorded success/failure logs are from garnet) |
-| Result | euid 0 + caps in a live process, `setenforce` granted, KernelSU `su` works |
+| Verified | 2026-12-12 on a retail `garnet` device with a locked bootloader; latest run 2026-12-25 at commit `606471e` with KernelSU-Next v3.4.2 (all recorded success/failure logs are from garnet) |
+| Result | euid 0 + caps in a live process, `setenforce` granted, KernelSU-Next `su` works, module live, SELinux Enforcing |
 
 ## Supported devices
 
 | Device | `ro.product.device` | Model / product | Userspace | Status |
 |---|---|---|---|---|
 | Redmi K50 Ultra | `diting` | 22081212C | Android 15, HyperOS OS3.0.4.0.VLFCNXM | Device gate accepted; static port derived; no diting on-device log recorded |
-| Redmi Note 13 Pro 5G | `garnet` | 2312DRA50G, `garnet_eea` | Android 16, HyperOS OS3.0.303.0.WNREUXM | Device-verified on 2026-12-12; kallsyms checked in; all success/failure logs are from garnet |
+| Redmi Note 13 Pro 5G | `garnet` | 2312DRA50G, `garnet_eea` | Android 16, HyperOS OS3.0.303.0.WNREUXM | Device-verified on 2026-12-12 and again on 2026-12-25 at commit `606471e` (KernelSU-Next v3.4.2); kallsyms checked in; all logs are from garnet |
 
 Both targets report the exact kernel release
 `5.10.246-android12-9-00021-gc9ff65e4f0d7-ab15866348`, and both are accepted by
@@ -86,8 +86,10 @@ The rootserver and the KernelSU module both live only in RAM.
   Shizuku started over ADB (the app uses this).
 - `/sys/kernel/tracing` writable for `events/kmem/rss_stat/trigger` and
   `tracing_on`; `per_cpu/cpu0/trace_pipe_raw` readable; `/dev/uhid` present.
-- A settled boot. The runner requires `sys.boot_completed=1` and uptime ≥ 60 s,
-  but 5–10 minutes after boot is the reliable window.
+- A settled boot. The runner requires `sys.boot_completed=1` and uptime ≥ 60 s;
+  5–10 minutes after boot remains the conservative recommendation. Garnet
+  panicked at ~90 s uptime on 2026-12-12, while later runs at 633 s and 127 s
+  succeeded.
 - To build: Android NDK r29 for the tool; Android SDK 34 + JDK 21 for the app.
 
 ## Quick start — Android app
@@ -397,8 +399,10 @@ the child retries its own write to prove the decision is allowed.
   selectable). The Java and C validators agree on CPU 0..7 syntax, spray
   1..65536, spread 1..60000, delay and per-stage delay 0..500, schedule max
   16 total rounds, attempts 1..16, and allowed mode strings; stored params are
-  revalidated before every run. `f0a50a1`/`10edb58` pass the validated argv
-  directly to `ShizukuShell.exec()` (no shell interpolation) and harden the
+  revalidated before every run. The verified 2026-12-25 run used
+  `--spread 16384 1200 --cpu 0-7 --patch-delay 30 --avc-mode newest
+  --attempts 4 --ksud-mode late-load`. `f0a50a1`/`10edb58` pass the validated
+  argv directly to `ShizukuShell.exec()` (no shell interpolation) and harden the
   proof/manager flow.
 - `10edb58` hardened tool paths (varargs/OOB handling, module loaders, helper
   parsing); `f0a50a1` made asset pushes verify size and SHA-256, reset proof
@@ -419,19 +423,27 @@ the child retries its own write to prove the decision is allowed.
 
 ### Verification limits and resume notes
 
-- The only recorded end-to-end device result in this repository is the
-  2026-12-12 run on garnet (both the failed first attempt and the successful
-  retry; all success/failure logs are from garnet). No diting on-device log
-  exists. The success used the initial KernelSU v3.3.1 226-symbol asset; the
-  current KernelSU-Next v3.4.2 multi-manager path and multi-stage/hybrid
-  schedules do not have a separate on-device success log checked in here, so
-  do not promote those newer paths to "verified" until a real log is saved.
+- All recorded end-to-end results are from garnet; no diting on-device log
+  exists. The 2026-12-12 run (initial KernelSU v3.3.1 226-symbol asset) failed
+  at ~90 s uptime with a panic and succeeded on a 633 s retry. The 2026-12-25
+  run at commit `606471ef95be` verified the current KernelSU-Next v3.4.2
+  path on garnet with manager `com.rifsxd.ksunext` selected by the app,
+  `--avc-mode newest`, default exploit parameters, and `--ksud-mode late-load`;
+  `ko_patch` reported `PATCHED=243 MISSING=0`, `finit_module=0`, module live,
+  `GRANT_ROOT ioctl rc=0`, `ksud late-load --kmi android12-5.10`, `su` uid 0,
+  and SELinux Enforcing. A preceding app tap aborted at preflight solely
+  because Shizuku permission had not been granted yet (no kernel touch); after
+  permission was granted, the first kernel run succeeded.
+- Still without a separate on-device log: multi-stage/hybrid `--avc-schedule`
+  combinations, and the `--ksud-mode finit_module` userspace-install branch
+  (the module itself is loaded via `finit_module` in both modes). Do not mark
+  those specific paths as device-verified until a log is saved.
 - For diting, still unverified on device: the boot KASAN/MTE state (a
   tag-faulting UAF would stop the chain), tracefs trigger write permission,
   evdev read access, SELinux policy around the enforce open, and KSU manager
   loading. `port/diting-5.10.246.profile.json` stays `verified: 0`.
   `port/garnet-5.10.246.profile.json` is `verified: 1` with the garnet runtime
-  checks recorded from 2026-12-12.
+  checks recorded from 2026-12-12 and 2026-12-25.
 - To resume a tool change: edit `tool/patch.py`, run `python3 tool/patch.py`,
   confirm a second run makes no further diff, run
   `gcc -fsyntax-only -std=gnu11 -DDITING_NO_KSU -Itool/src tool/src/exp.c
@@ -457,6 +469,24 @@ garnet device (Redmi Note 13 Pro 5G); no diting device log exists.
 
 Screenshot: [`docs/screenshot-success.png`](docs/screenshot-success.png).
 
+## Latest verified result on garnet (2026-12-25, KernelSU-Next v3.4.2)
+
+App commit `606471ef95be8327b2f806856f41b0fdc88d55a0`
+(`[*] App commit: 606471ef95be`), manager `kernelsu-next`
+(`com.rifsxd.ksunext`, installed version reported `v3.4.2-412-g637c18ba`).
+
+| Step | Result |
+|---|---|
+| Manager / assets | App selected `com.rifsxd.ksunext`, extracted `lib/arm64-v8a/libksud.so` (8,924,688 bytes), and pushed `exp-ksu`, `ksu-a12.ko`, symbol table, `ksu-pkg.txt`, and `libksud.so` with SHA-256 checks passed |
+| First tap | Preflight blocked with `Shizuku permission is not granted` — aborted before any kernel touch |
+| Permission + preflight | `Check` requested Shizuku permission and got `GRANTED`; next preflight passed with boot `0743f9a8-eb8a-4bcd-8dbe-e331771e01ea`, uptime 127 s, SELinux Enforcing |
+| Command | `exp-ksu --spread 16384 1200 --cpu 0-7 --patch-delay 30 --avc-mode newest --attempts 4 --ksud-mode late-load --syms /data/local/tmp/ko-syms-5.10.246-diting.txt` |
+| Leak / credentials | `worker.func = 0xffffffd79d83eaf8`, slide `0x1794000000`; all-CPU trace produced 2 cred candidates; euid oracle hit candidate 1/2 on try 1 |
+| AVC | `newest` mode with 1 candidate; round 1 succeeded after 77 ms (AVC total 2718 ms); shell `setenforce` granted |
+| KernelSU LKM | `PATCHED=243 MISSING=0 VERMAGIC=5.10.246-android12-9-00021-gc9ff65e4f0d7-ab15866348 SMP preempt mod_unload modversions aarch64`; `[ksu] finit_module=0 errno=0 enforce=1`; module live |
+| KernelSU userspace | `GRANT_ROOT ioctl: rc=0`; `/data/adb/ksud late-load --kmi android12-5.10`; `userspace failures=0 module=1 enforce=1`; `KSU_DONE rc=0` |
+| Proof | Child/rootserver `uid=0 euid=0 ctx=u:r:ksu:s0`; `su` → uid 0; `getenforce` → `Enforcing`; `kernelsu 507904 0 - Live ... (O)` in `/proc/modules`; `exp exit code=0`; app `SUCCESS`; `su_uid0=true su_enforce=true module_loaded=true` |
+
 ## Repository layout
 
 ```
@@ -476,8 +506,9 @@ upstream/CVE-2026-99491/  pristine 5.15 reference used by patch.py (GPL-2.0)
 - **Exact build only.** The offsets, call sites and KSU symbol table are tied
   to `5.10.246-android12-9-00021-gc9ff65e4f0d7-ab15866348`. A firmware update
   that includes the 5.10.275 fix closes the vulnerability.
-- **Fresh boot is unreliable.** Wait 5–10 minutes after boot; the first
-  attempt in the test happened too early and rebooted the phone.
+- **Fresh boot is unreliable.** Wait 5–10 minutes after boot; the 2026-12-12
+  attempt at ~90 s uptime panicked, while later runs at 633 s and 127 s
+  succeeded.
 - **Never use Permissive.** The `setenforce` AVC check becomes a no-op, and a
   second run can deadlock the kernel. A leftover permissive state requires a
   physical reboot.

@@ -106,9 +106,10 @@ one tap.
 2. Tap **Check**. It runs `id`, `id -Z`, `getenforce`, uptime, boot_id,
    `ro.product.device`, `/proc/modules`, and probes tracefs and `/dev/uhid`.
    Preflight accepts `diting` or `garnet` and rejects any other product.
-3. Wait **5–10 minutes after boot** (the app requires uptime ≥ 60 s, but the
-   measured reliable window is much later), then tap **Root + KernelSU** and
-   confirm **Run once**.
+3. Wait **5–10 minutes after boot** (the app requires uptime ≥ 60 s; a
+   2026-12-25 run succeeded at 127 s, but an earlier ~90 s attempt panicked, so
+   waiting longer is safer), then tap **Root + KernelSU** and confirm
+   **Run once**.
 4. The app pushes the assets and runs `exp-ksu` with the stored Run params
    (CPU, spray/spread, patch delay, AVC mode/schedule, attempts, ksud mode,
    and `--syms /data/local/tmp/ko-syms-5.10.246-diting.txt`), then checks
@@ -125,7 +126,10 @@ one tap.
 
 - The device gate accepts `ro.product.device` `diting` or `garnet`. All
   recorded success/failure logs and end-to-end verification are from garnet;
-  diting remains a static port. Details are in
+  diting remains a static port. The latest verified run (2026-12-25, commit
+  `606471e`) used KernelSU-Next v3.4.2 with manager `com.rifsxd.ksunext`,
+  `--avc-mode newest`, and `--ksud-mode late-load`; it completed with module
+  live, `su` uid 0, and SELinux Enforcing. Details are in
   [`../port/garnet-5.10.246.md`](../port/garnet-5.10.246.md).
 - If a run fails, **reboot**. Do not retry on the same boot; the app does not
   retry automatically.

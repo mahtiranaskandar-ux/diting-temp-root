@@ -3,7 +3,7 @@
  "cve": "CVE-2026-99491",
  "release": "5.10.246-android12-9-00021-gc9ff65e4f0d7-ab15866348",
  "arch": "arm64",
- "label": "Redmi Note 13 Pro 5G (garnet, 2312DRA50G, garnet_eea) Xiaomi 5.10.246 vendor kernel - shared 5.10.246 offsets cross-checked against garnet vmlinux symbols and call sites, device-verified on 2026-12-12",
+ "label": "Redmi Note 13 Pro 5G (garnet, 2312DRA50G, garnet_eea) Xiaomi 5.10.246 vendor kernel - shared 5.10.246 offsets cross-checked against garnet vmlinux symbols and call sites, device-verified 2026-12-12 and 2026-12-25 (KernelSU-Next v3.4.2)",
  "verified": 1,
  "page_size": 4096,
  "sym_uhid_worker": "0xffffffc00983eaf8",
@@ -222,7 +222,7 @@
   "tracefs_trigger": "Observed working on garnet during the 2026-12-12 run (kmem rss_stat trigger enabled for cred/blob/AVC discovery); precheck still revalidates it per boot.",
   "evdev_read": "Observed working on garnet during the 2026-12-12 run (MSC_SERIAL leak produced the KASLR slide).",
   "selinux_enforce_open": "Observed working on garnet during the 2026-12-12 run (setenforce granted after the AVC node patch).",
-  "ksu_ko_table": "All 275 entries of ksu/ko_syms_5.10.246-diting.txt resolve at the same addresses in garnet kallsyms. The 2026-12-12 success used the initial 226-symbol KernelSU v3.3.1 asset; the current KernelSU-Next v3.4.2 multi-manager path has no separate on-device garnet log in this repository yet.",
+  "ksu_ko_table": "Current run on commit 606471e used the shared 275-entry table, reported PATCHED=243 MISSING=0, and loaded KernelSU-Next v3.4.2 with manager com.rifsxd.ksunext (late-load) on garnet; su uid 0 and Enforcing confirmed.",
   "rq_off_curr_idle": "Only used by the 6.18 realcred technique; not needed for this chain and not derived.",
   "c_off_* / kcfi_*": "6.18 anchor/KCFI only; the 5.15 chain's direct-vals write does not use them, and 5.10 uses classic CFI.",
   "input_dev_inhibited_off": "struct input_dev in 5.10.246 has no inhibited field (field added in 5.11); input_handle_event has no inhibited check.",
@@ -231,7 +231,7 @@
   "rq_layout_anomaly": "Observed struct mutex size is 0x30 on this build (input_dev mutex 0x208..0x238; uhid report_lock 0x1290..0x12c0), which is why selinux_state avc sits at 0x48; only offsets used by the chain are recorded."
  },
  "garnet_evidence": {
-  "status": "device-verified on 2026-12-12 on garnet; all recorded success/failure logs are from garnet; diting has no on-device log",
+  "status": "device-verified on garnet 2026-12-12 (initial KernelSU v3.3.1 run) and 2026-12-25 (commit 606471e, KernelSU-Next v3.4.2 late-load run); all recorded success/failure logs are from garnet; diting has no on-device log",
   "kernel_elf": "garnet vmlinux.elf (not checked in)",
   "kallsyms": "port/garnet-5.10.246.kallsyms.txt",
   "kallsyms_lines": 143274,
@@ -257,6 +257,29 @@
   "kasan_hw_tags_active": false,
   "kasan_note": "HWCAP2_MTE (bit 18) is clear, so system_supports_mte() is false and kasan_init_hw_tags() returns early. CONFIG_KASAN_HW_TAGS is inert on this boot. /proc/cmdline, /proc/bootconfig and dmesg are permission-denied to the shell domain, so those sources could not be consulted.",
   "kfence": "CONFIG_KFENCE=y sample_interval=500 remains; low-probability sampling may still report a stale input_dev access.",
-  "root_run": "2026-12-12: first Root + KernelSU attempt panicked during the credential stage at ~90 s uptime; retry at ~633 s uptime succeeded (euid 0, setenforce granted, KernelSU su works). All success/failure logs are from garnet."
+  "root_run": "2026-12-12: first Root + KernelSU attempt panicked during the credential stage at ~90 s uptime; retry at ~633 s uptime succeeded (euid 0, setenforce granted, KernelSU su works). All success/failure logs are from garnet.",
+  "latest_run": {
+   "date": "2026-12-25",
+   "app_commit": "606471ef95be8327b2f806856f41b0fdc88d55a0",
+   "device": "garnet",
+   "manager": "kernelsu-next",
+   "manager_package": "com.rifsxd.ksunext",
+   "manager_version": "v3.4.2-412-g637c18ba",
+   "libksud_size": 8924688,
+   "libksud_entry": "lib/arm64-v8a/libksud.so",
+   "boot_id": "0743f9a8-eb8a-4bcd-8dbe-e331771e01ea",
+   "uptime_s": 127,
+   "argv": "--spread 16384 1200 --cpu 0-7 --patch-delay 30 --avc-mode newest --attempts 4 --ksud-mode late-load --syms /data/local/tmp/ko-syms-5.10.246-diting.txt",
+   "slide": "0x1794000000",
+   "worker_func": "0xffffffd79d83eaf8",
+   "cred_candidates": 2,
+   "cred_oracle": "candidate 1/2 hit euid=0 on try 1",
+   "avc": "newest, 1 candidate, round 1 result=ok, 77ms (total 2718ms)",
+   "ko_patch": "PATCHED=243 MISSING=0 VERMAGIC=5.10.246-android12-9-00021-gc9ff65e4f0d7-ab15866348 SMP preempt mod_unload modversions aarch64",
+   "ksu_load": "finit_module=0 errno=0 enforce=1; module live; GRANT_ROOT ioctl rc=0",
+   "ksud_stage": "/data/adb/ksud late-load --kmi android12-5.10; userspace failures=0 module=1 enforce=1; KSU_DONE rc=0",
+   "proof": "su uid 0; Enforcing; kernelsu live in /proc/modules; exp exit code=0; app SUCCESS",
+   "preflight_note": "An earlier tap aborted at preflight because Shizuku permission was not granted yet (no kernel touch); after Check granted permission, the run passed preflight and the first kernel attempt succeeded."
+  }
  }
 }
