@@ -129,13 +129,21 @@ one tap.
   diting remains a static port. The latest verified run (2026-12-25, commit
   `606471e`) used KernelSU-Next v3.4.2 with manager `com.rifsxd.ksunext`,
   `--avc-mode newest`, and `--ksud-mode late-load`; it completed with module
-  live, `su` uid 0, and SELinux Enforcing. Details are in
+  live, `su` uid 0, and SELinux Enforcing. On the same day an `--avc-mode
+  allcand` run succeeded on a second same-boot attempt without rebooting
+  (first attempt failed at AVC round 2 with `candidates=0`; successful retry
+  used `--spread 8192 600 --attempts 8`). Details are in
   [`../garnet-docs/garnet-5.10.246.md`](../garnet-docs/garnet-5.10.246.md).
+  `percan`, `classic`, the hybrid `--avc-schedule` path (paused), and the
+  `finit_module` userspace-install branch still lack separate device logs.
 - The device owner confirms all updates on the `manager-update` branch work
   on garnet (BakaSU, FinaSU, NovaSU/Nova, KernelSU, KernelSU-Next). Only the
-  KernelSU-Next v3.4.2 late-load run has a detailed log checked in here.
+  KernelSU-Next v3.4.2 late-load runs (`newest` and `allcand`) have detailed
+  logs checked in here.
 - If a run fails, **reboot**. Do not retry on the same boot; the app does not
-  retry automatically.
+  retry automatically. One observed exception: a same-boot `allcand` retry
+  succeeded after a failed `allcand` attempt (see garnet docs), but that is not
+  a guarantee and a failed reclaim/UAF write can still leave the kernel unsafe.
 - A reclaim miss can panic the device. This happened on the first test run at
   ~90 s uptime; the retry on a settled boot succeeded.
 - Never run with SELinux `Permissive`. The setenforce AVC check becomes a

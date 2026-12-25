@@ -11,9 +11,9 @@ kallsyms dump and a separate garnet offset profile are present, and the
 profile's call sites were cross-checked against the garnet ELF. **All
 recorded success/failure logs are from garnet** (Redmi Note 13 Pro 5G),
 including the 2026-12-12 initial run and the 2026-12-25 KernelSU-Next v3.4.2
-run at commit `606471e`; see the run records below. The garnet profile is
-therefore `verified: 1` with both runtime records. Diting remains a static
-port with no on-device log.
+runs (`newest` and `allcand`) at commit `606471e`; see the run records below.
+The garnet profile is therefore `verified: 1` with these runtime records.
+Diting remains a static port with no on-device log.
 
 ## Device identity
 
@@ -49,7 +49,7 @@ Two profiles exist so neither device's status hides the other:
 | Profile | Scope | `verified` |
 |---|---|---|
 | [`diting-5.10.246.profile.json`](../port/diting-5.10.246.profile.json) | Redmi K50 Ultra / diting static derivation from diting ELF symbols and disassembly | `0` (no diting device log recorded) |
-| [`garnet-5.10.246.profile.json`](../port/garnet-5.10.246.profile.json) | Redmi Note 13 Pro 5G / garnet shared 5.10.246 offsets with ELF evidence, 2026-12-12 and 2026-12-25 runtime checks, and `garnet_evidence` | `1` (device-verified on garnet) |
+| [`garnet-5.10.246.profile.json`](../port/garnet-5.10.246.profile.json) | Redmi Note 13 Pro 5G / garnet shared 5.10.246 offsets with ELF evidence, 2026-12-12 and 2026-12-25 runtime checks (`newest`, `allcand` and one failed same-boot `allcand` attempt), and `garnet_evidence` | `1` (device-verified on garnet) |
 
 The garnet profile carries the same offset/constant values as the diting
 profile because the two devices report the same kernel release and the
@@ -84,11 +84,14 @@ Limits of this evidence:
   questions are covered by the 2026-12-12 garnet logs and the
   `runtime_checks` block rather than by the static ELF checks.
 - The 2026-12-12 success/panic logs used the initial KernelSU v3.3.1 path.
-  The 2026-12-25 commit-`606471e` run verified KernelSU-Next v3.4.2 with
-  manager `com.rifsxd.ksunext`, `--avc-mode newest`, and `--ksud-mode
-  late-load`; multi-stage/hybrid `--avc-schedule` combinations and the
-  `--ksud-mode finit_module` userspace-install branch still need their own
-  on-device log before being called verified.
+  The 2026-12-25 commit-`606471e` runs verified KernelSU-Next v3.4.2 with
+  manager `com.rifsxd.ksunext`, `--avc-mode newest`, and `--avc-mode allcand`
+  with `--ksud-mode late-load` (both runs used the same boot without a reboot
+  for `allcand`, after one failed `allcand` attempt on that boot). Still
+  without a separate on-device log: `--avc-mode percan`, `--avc-mode classic`,
+  multi-stage/hybrid `--avc-schedule` combinations (hybrid work is paused
+  pending a more precise design), and the `--ksud-mode finit_module`
+  userspace-install branch.
 
 ## Verified results
 
@@ -137,9 +140,52 @@ Notes:
   (`com.sukisu.nova`), KernelSU (`me.weishu.kernelsu`), and KernelSU-Next
   (`com.rifsxd.ksunext`). Only the KernelSU-Next run above has a detailed log
   stored here.
-- Still without a separate on-device log: multi-stage/hybrid `--avc-schedule`
-  combinations and the `--ksud-mode finit_module` userspace-install branch.
-  Do not mark those specific paths as device-verified until a log is saved.
+- A same-boot retry after a failed `allcand` run is recorded in the next
+  section; it succeeded without rebooting, but that is an observed case and
+  does not remove the panic/reclaim-miss risk or replace the reboot advice.
+- Still without a separate on-device log: `--avc-mode percan`, `--avc-mode
+  classic`, multi-stage/hybrid `--avc-schedule` combinations (hybrid work is
+  paused pending a more precise design), and the `--ksud-mode finit_module`
+  userspace-install branch. Do not mark those specific paths as
+  device-verified until a log is saved.
+
+### 2026-12-25 same boot (commit `606471e`, `--avc-mode allcand`)
+
+App commit `606471ef95be8327b2f806856f41b0fdc88d55a0`
+(`[*] App commit: 606471ef95be`), manager `kernelsu-next`
+(`com.rifsxd.ksunext`, installed version reported `v3.4.2-412-g637c18ba`).
+Both attempts below ran on the **same boot**
+`fda1c353-aec3-4003-968a-db6a95f286d9` without a reboot between them (preflight
+uptime 62 s, then 233 s), SELinux `Enforcing` on both.
+
+| Attempt | Result |
+|---|---|
+| 1 — `--spread 16384 1200 --cpu 0-7 --patch-delay 30 --avc-mode allcand --attempts 4 --ksud-mode late-load` | **AVC failure**: round 1 received 1 candidate `0xffffff88c7e01a20`, allcand sweep returned `enforce=1`; round 2 received `candidates=0`, logged `[-] avc: no candidate node`, and AVC finished `total=2761ms rounds=2 result=fail`. `exp` exited 1, `post_enforce=Enforcing`, `ksu_loaded=false`, module `none` |
+| 2 — `--spread 8192 600 --cpu 0-7 --patch-delay 30 --avc-mode allcand --attempts 8 --ksud-mode late-load` | **SUCCESS**: round 1 received 1 candidate `0xffffff88a9d48dc8`, allcand sweep returned `enforce=0` after 137 ms (AVC total 1524 ms); `exp` exit code 0 |
+
+Attempt 2 details:
+
+- Credential stage: leak slide `0x2bf8000000`; 2 cred candidates; euid oracle
+  hit candidate 1/2 on try 1.
+- KernelSU prepatch: `PATCHED=243 MISSING=0`, same vermagic as above.
+- KernelSU load: `finit_module=0 errno=0`, module live, `GRANT_ROOT ioctl:
+  rc=0`, `/data/adb/ksud late-load --kmi android12-5.10`,
+  `userspace failures=0 module=1 enforce=1`, `KSU_DONE rc=0`.
+- Proof: `kernelsu 507904 0 - Live` in `/proc/modules`; `###suid` → `0`;
+  `###suenf` → `Enforcing`; `su_uid0=true su_enforce=true
+  module_loaded=true`; app `[+] SUCCESS`.
+
+Notes:
+
+- The first attempt shows the non-hybrid `allcand` failure mode: after the
+  single collected candidate was patched and `R` still returned `enforce=1`,
+  the next B trigger found `candidates=0` because the decision was already
+  cached, and non-hybrid `allcand` has no key-invalidation step to force a new
+  `avc_node`. It therefore aborts with `no candidate node`.
+- The retry changed both spray/spread (`16384 1200` → `8192 600`) and attempts
+  (`4` → `8`), so this log alone does not isolate which change produced the
+  fresh candidate and ready state. It is recorded as a same-boot successful
+  `allcand` sequence, not as a claim that retrying after any failure is safe.
 
 ## Shared symbol assets
 

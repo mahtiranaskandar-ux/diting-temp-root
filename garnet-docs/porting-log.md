@@ -169,7 +169,10 @@ the child retries its own write to prove the decision is allowed.
   abort when the UAF write itself fails. `allcand` writes every collected
   candidate (up to 8), waits the stage delay, then checks enforce once.
   `percan` walks newest-first with two tries per candidate and aborts on a
-  failed write (`0a420cc`). `classic` writes one node.
+  failed write (`0a420cc`). `classic` writes one node. A failed non-hybrid
+  `allcand` round can see `candidates=0` on the next round (the AVC decision
+  is cached and non-hybrid has no key invalidation); this was observed in the
+  first 2026-12-25 `allcand` attempt (see verification limits below).
 - Earlier hybrid revisions (`316dcbf`/`aaa1a65`) gave each scheduled entry one
   attempt and cached the last candidate list when a repeat trigger found no
   fresh allocation. `4069946` replaced the cache with a fresh candidate per
@@ -191,11 +194,14 @@ the child retries its own write to prove the decision is allowed.
   selectable). The Java and C validators agree on CPU 0..7 syntax, spray
   1..65536, spread 1..60000, delay and per-stage delay 0..500, schedule max
   16 total rounds, attempts 1..16, and allowed mode strings; stored params are
-  revalidated before every run. The verified 2026-12-25 run used
+  revalidated before every run. The verified 2026-12-25 newest run used
   `--spread 16384 1200 --cpu 0-7 --patch-delay 30 --avc-mode newest
-  --attempts 4 --ksud-mode late-load`. `f0a50a1`/`10edb58` pass the validated
-  argv directly to `ShizukuShell.exec()` (no shell interpolation) and harden the
-  proof/manager flow.
+  --attempts 4 --ksud-mode late-load`; the same-day `allcand` success used
+  `--spread 8192 600 --cpu 0-7 --patch-delay 30 --avc-mode allcand
+  --attempts 8 --ksud-mode late-load` on the same boot after an earlier failed
+  `allcand` attempt (`--spread 16384 1200 --attempts 4`). `f0a50a1`/`10edb58`
+  pass the validated argv directly to `ShizukuShell.exec()` (no shell
+  interpolation) and harden the proof/manager flow.
 - `10edb58` hardened tool paths (varargs/OOB handling, module loaders, helper
   parsing); `f0a50a1` made asset pushes verify size and SHA-256, reset proof
   state per run, check Shizuku result status, push `ksu-pkg.txt`/`libksud.so`
@@ -230,10 +236,23 @@ the child retries its own write to prove the decision is allowed.
   aborted at preflight solely
   because Shizuku permission had not been granted yet (no kernel touch); after
   permission was granted, the first kernel run succeeded.
-- Still without a separate on-device log: multi-stage/hybrid `--avc-schedule`
-  combinations, and the `--ksud-mode finit_module` userspace-install branch
-  (the module itself is loaded via `finit_module` in both modes). Do not mark
-  those specific paths as device-verified until a log is saved.
+- Same boot `fda1c353-aec3-4003-968a-db6a95f286d9`, 2026-12-25, commit
+  `606471ef95be`: a first `--avc-mode allcand --spread 16384 1200
+  --attempts 4` attempt failed at AVC (`round 1` one candidate `enforce=1`;
+  `round 2` `candidates=0` -> `no candidate node`, exit 1, no module,
+  Enforcing), and a second `allcand` attempt **without rebooting** succeeded
+  (`--spread 8192 600 --attempts 8`, uptime 233 s): AVC round 1 `enforce=0`
+  in 137 ms, module live, `GRANT_ROOT ioctl rc=0`, `ksud late-load --kmi
+  android12-5.10`, `userspace failures=0`, `su` uid 0, Enforcing, exit 0.
+  Both spray/spread and attempts changed between the two attempts, so the log
+  does not isolate which factor mattered; the observed same-boot success is
+  not a guarantee that retrying after any failure is safe.
+- Still without a separate on-device log: `--avc-mode percan`, `--avc-mode
+  classic`, multi-stage/hybrid `--avc-schedule` combinations (hybrid work is
+  paused pending a more precise design), and the `--ksud-mode finit_module`
+  userspace-install branch (the module itself is loaded via `finit_module` in
+  both modes). Do not mark those specific paths as device-verified until a log
+  is saved.
 - For diting, still unverified on device: the boot KASAN/MTE state (a
   tag-faulting UAF would stop the chain), tracefs trigger write permission,
   evdev read access, SELinux policy around the enforce open, and KSU manager

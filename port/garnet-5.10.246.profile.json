@@ -222,7 +222,7 @@
   "tracefs_trigger": "Observed working on garnet during the 2026-12-12 run (kmem rss_stat trigger enabled for cred/blob/AVC discovery); precheck still revalidates it per boot.",
   "evdev_read": "Observed working on garnet during the 2026-12-12 run (MSC_SERIAL leak produced the KASLR slide).",
   "selinux_enforce_open": "Observed working on garnet during the 2026-12-12 run (setenforce granted after the AVC node patch).",
-  "ksu_ko_table": "Current run on commit 606471e used the shared 275-entry table, reported PATCHED=243 MISSING=0, and loaded KernelSU-Next v3.4.2 with manager com.rifsxd.ksunext (late-load) on garnet; su uid 0 and Enforcing confirmed. Device owner confirms all manager updates on the manager-update branch work on garnet with BakaSU, FinaSU, NovaSU/Nova, KernelSU, and KernelSU-Next; only KernelSU-Next has a detailed log here.",
+  "ksu_ko_table": "On 2026-12-25 commit 606471e used the shared 275-entry table and reported PATCHED=243 MISSING=0 for both the newest run and the allcand same-boot sequence, loading KernelSU-Next v3.4.2 (late-load) on garnet with manager com.rifsxd.ksunext; su uid 0 and Enforcing confirmed. Device owner confirms all manager updates on the manager-update branch work on garnet with BakaSU, FinaSU, NovaSU/Nova, KernelSU, and KernelSU-Next; only KernelSU-Next has detailed logs here.",
   "rq_off_curr_idle": "Only used by the 6.18 realcred technique; not needed for this chain and not derived.",
   "c_off_* / kcfi_*": "6.18 anchor/KCFI only; the 5.15 chain's direct-vals write does not use them, and 5.10 uses classic CFI.",
   "input_dev_inhibited_off": "struct input_dev in 5.10.246 has no inhibited field (field added in 5.11); input_handle_event has no inhibited check.",
@@ -231,7 +231,7 @@
   "rq_layout_anomaly": "Observed struct mutex size is 0x30 on this build (input_dev mutex 0x208..0x238; uhid report_lock 0x1290..0x12c0), which is why selinux_state avc sits at 0x48; only offsets used by the chain are recorded."
  },
  "garnet_evidence": {
-  "status": "device-verified on garnet 2026-12-12 (initial KernelSU v3.3.1 run) and 2026-12-25 (commit 606471e, KernelSU-Next v3.4.2 late-load run); all recorded success/failure logs are from garnet; diting has no on-device log",
+  "status": "device-verified on garnet 2026-12-12 (initial KernelSU v3.3.1 run) and 2026-12-25 (commit 606471e, KernelSU-Next v3.4.2 late-load runs with --avc-mode newest and --avc-mode allcand; the allcand success followed a failed allcand attempt on the same boot without reboot); all recorded success/failure logs are from garnet; diting has no on-device log",
   "kernel_elf": "garnet vmlinux.elf (not checked in)",
   "kallsyms": "port/garnet-5.10.246.kallsyms.txt",
   "kallsyms_lines": 143274,
@@ -257,7 +257,7 @@
   "kasan_hw_tags_active": false,
   "kasan_note": "HWCAP2_MTE (bit 18) is clear, so system_supports_mte() is false and kasan_init_hw_tags() returns early. CONFIG_KASAN_HW_TAGS is inert on this boot. /proc/cmdline, /proc/bootconfig and dmesg are permission-denied to the shell domain, so those sources could not be consulted.",
   "kfence": "CONFIG_KFENCE=y sample_interval=500 remains; low-probability sampling may still report a stale input_dev access.",
-  "root_run": "2026-12-12: first Root + KernelSU attempt panicked during the credential stage at ~90 s uptime; retry at ~633 s uptime succeeded (euid 0, setenforce granted, KernelSU su works). All success/failure logs are from garnet.",
+  "root_run": "2026-12-12: first Root + KernelSU attempt panicked during the credential stage at ~90 s uptime; retry at ~633 s uptime succeeded (euid 0, setenforce granted, KernelSU su works). 2026-12-25: on one boot (fda1c353-aec3-4003-968a-db6a95f286d9) a first --avc-mode allcand attempt failed at AVC (round 2 candidates=0 -> no candidate node; exit 1, no module), and a second allcand attempt on the same boot without reboot succeeded (module live, su uid 0, Enforcing). All success/failure logs are from garnet.",
   "latest_run": {
    "date": "2026-12-25",
    "app_commit": "606471ef95be8327b2f806856f41b0fdc88d55a0",
@@ -290,7 +290,47 @@
     "KernelSU (me.weishu.kernelsu)",
     "KernelSU-Next (com.rifsxd.ksunext)"
    ],
-   "detailed_log_available_for": "KernelSU-Next v3.4.2 late-load (commit 606471e)"
+   "detailed_log_available_for": "KernelSU-Next v3.4.2 late-load (commit 606471e): newest run, plus same-boot allcand failure/retry sequence"
+  },
+  "allcand_run": {
+   "date": "2026-12-25",
+   "app_commit": "606471ef95be8327b2f806856f41b0fdc88d55a0",
+   "device": "garnet",
+   "manager": "kernelsu-next",
+   "manager_package": "com.rifsxd.ksunext",
+   "manager_version": "v3.4.2-412-g637c18ba",
+   "boot_id": "fda1c353-aec3-4003-968a-db6a95f286d9",
+   "same_boot_no_reboot": true,
+   "attempts": [
+    {
+     "attempt": 1,
+     "uptime_s": 62,
+     "argv": "--spread 16384 1200 --cpu 0-7 --patch-delay 30 --avc-mode allcand --attempts 4 --ksud-mode late-load --syms /data/local/tmp/ko-syms-5.10.246-diting.txt",
+     "slide": "0x2bf8000000",
+     "worker_func": "0xffffffec0183eaf8",
+     "cred_candidates": 3,
+     "cred_oracle": "candidate 1/3 hit euid=0 on try 1",
+     "ko_patch": "PATCHED=243 MISSING=0 VERMAGIC=5.10.246-android12-9-00021-gc9ff65e4f0d7-ab15866348 SMP preempt mod_unload modversions aarch64",
+     "avc": "allcand; max_rounds=4; round 1 candidate 0xffffff88c7e01a20 enforce=1; round 2 candidates=0 -> no candidate node; total 2761ms rounds=2 result=fail",
+     "result": "exp exit code 1; ksu_loaded=false; module none; post_enforce=Enforcing"
+    },
+    {
+     "attempt": 2,
+     "uptime_s": 233,
+     "argv": "--spread 8192 600 --cpu 0-7 --patch-delay 30 --avc-mode allcand --attempts 8 --ksud-mode late-load --syms /data/local/tmp/ko-syms-5.10.246-diting.txt",
+     "slide": "0x2bf8000000",
+     "worker_func": "0xffffffec0183eaf8",
+     "cred_candidates": 2,
+     "cred_oracle": "candidate 1/2 hit euid=0 on try 1",
+     "ko_patch": "PATCHED=243 MISSING=0 VERMAGIC=5.10.246-android12-9-00021-gc9ff65e4f0d7-ab15866348 SMP preempt mod_unload modversions aarch64",
+     "avc": "allcand; 1 candidate 0xffffff88a9d48dc8; round 1 enforce=0 after 137ms (total 1524ms, rounds=1, result=ok)",
+     "ksu_load": "finit_module=0 errno=0; enforcing restored after finit_module: 1; module live; GRANT_ROOT ioctl rc=0",
+     "ksud_stage": "/data/adb/ksud late-load --kmi android12-5.10; userspace failures=0 module=1 enforce=1; KSU_DONE rc=0",
+     "proof": "kernelsu live in /proc/modules; suid 0; Enforcing; exp exit code=0; su_uid0=true su_enforce=true module_loaded=true; app SUCCESS",
+     "result": "success"
+    }
+   ],
+   "note": "The retry changed both spray/spread (16384/1200 -> 8192/600) and attempts (4 -> 8); the log does not isolate which change produced the fresh candidate. Still without a separate on-device log: percan, classic, hybrid --avc-schedule (paused), and the --ksud-mode finit_module userspace-install branch."
   }
  }
 }

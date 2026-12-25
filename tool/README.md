@@ -96,6 +96,17 @@ earlier ~90 s attempt panicked. The same CLI accepts `diting` or `garnet`;
 - Preflight note: an earlier tap stopped before kernel touch because Shizuku
   permission was not granted; after `Check` granted it, the run passed at
   127 s uptime and succeeded.
+- Same-day `allcand` sequence on boot `fda1c353-aec3-4003-968a-db6a95f286d9`
+  (no reboot between attempts): first attempt with `--spread 16384 1200
+  --attempts 4 --avc-mode allcand` failed at AVC (`round 1` one candidate
+  `enforce=1`; `round 2` `candidates=0` → `no candidate node`, exit 1, no
+  module; Enforcing). A second attempt with `--spread 8192 600 --attempts 8
+  --avc-mode allcand --ksud-mode late-load` succeeded at round 1
+  (`enforce=0`, 137 ms; total 1524 ms): module live, `GRANT_ROOT ioctl rc=0`,
+  `ksud late-load --kmi android12-5.10`, `su` uid 0, Enforcing, exit 0.
+  Parameters changed between attempts, so the cause of the fresh candidate is
+  not isolated by this log. `percan`, `classic`, hybrid `--avc-schedule`
+  (paused), and the `finit_module` userspace-install branch remain unlogged.
 
 ## Safety
 
