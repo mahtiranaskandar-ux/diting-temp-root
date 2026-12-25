@@ -222,7 +222,7 @@
   "tracefs_trigger": "Observed working on garnet during the 2026-12-12 run (kmem rss_stat trigger enabled for cred/blob/AVC discovery); precheck still revalidates it per boot.",
   "evdev_read": "Observed working on garnet during the 2026-12-12 run (MSC_SERIAL leak produced the KASLR slide).",
   "selinux_enforce_open": "Observed working on garnet during the 2026-12-12 run (setenforce granted after the AVC node patch).",
-  "ksu_ko_table": "Current run on commit 606471e used the shared 275-entry table, reported PATCHED=243 MISSING=0, and loaded KernelSU-Next v3.4.2 with manager com.rifsxd.ksunext (late-load) on garnet; su uid 0 and Enforcing confirmed.",
+  "ksu_ko_table": "Current run on commit 606471e used the shared 275-entry table, reported PATCHED=243 MISSING=0, and loaded KernelSU-Next v3.4.2 with manager com.rifsxd.ksunext (late-load) on garnet; su uid 0 and Enforcing confirmed. Device owner reports BakaSU, FinaSU, NovaSU/Nova, KernelSU, and KernelSU-Next all work on garnet; only KernelSU-Next has a detailed log here.",
   "rq_off_curr_idle": "Only used by the 6.18 realcred technique; not needed for this chain and not derived.",
   "c_off_* / kcfi_*": "6.18 anchor/KCFI only; the 5.15 chain's direct-vals write does not use them, and 5.10 uses classic CFI.",
   "input_dev_inhibited_off": "struct input_dev in 5.10.246 has no inhibited field (field added in 5.11); input_handle_event has no inhibited check.",
@@ -280,6 +280,17 @@
    "ksud_stage": "/data/adb/ksud late-load --kmi android12-5.10; userspace failures=0 module=1 enforce=1; KSU_DONE rc=0",
    "proof": "su uid 0; Enforcing; kernelsu live in /proc/modules; exp exit code=0; app SUCCESS",
    "preflight_note": "An earlier tap aborted at preflight because Shizuku permission was not granted yet (no kernel touch); after Check granted permission, the run passed preflight and the first kernel attempt succeeded."
+  },
+  "managers_reported_working": {
+   "source": "device owner report; no per-manager logs stored in repository",
+   "managers": [
+    "BakaSU (com.resukisu.resukisu)",
+    "FinaSU (me.yuki.fina)",
+    "NovaSU/Nova (com.sukisu.nova)",
+    "KernelSU (me.weishu.kernelsu)",
+    "KernelSU-Next (com.rifsxd.ksunext)"
+   ],
+   "detailed_log_available_for": "KernelSU-Next v3.4.2 late-load (commit 606471e)"
   }
  }
 }

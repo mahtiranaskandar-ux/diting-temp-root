@@ -39,6 +39,7 @@ ported from the public 5.15 reference to this exact 5.10.246 build.
 | Persistence | none; KernelSU LKM is memory-only |
 | Verified | 2026-12-12 on a retail `garnet` device with a locked bootloader; latest run 2026-12-25 at commit `606471e` with KernelSU-Next v3.4.2 (all recorded success/failure logs are from garnet) |
 | Result | euid 0 + caps in a live process, `setenforce` granted, KernelSU-Next `su` works, module live, SELinux Enforcing |
+| Manager compatibility | Device owner reports all bundled managers work on garnet: BakaSU, FinaSU, NovaSU (Nova), KernelSU, KernelSU-Next; the detailed log below is KernelSU-Next v3.4.2 late-load |
 
 ## Supported devices
 
@@ -179,7 +180,9 @@ immediately after the module load and again after userspace setup.
 `ksu_boot.c` copies the runtime-pushed `libksud.so` (extracted from the
 selected manager APK, with the package name passed via
 `/data/local/tmp/ksu-pkg.txt`) to `/data/adb/ksud`, runs `GRANT_ROOT`, and
-executes `ksud install` or `late-load`. The LKM is not kept anywhere.
+executes `ksud install` or `late-load`. The LKM is not kept anywhere. The
+device owner reports the manager path works with all five bundled managers
+(BakaSU, FinaSU, NovaSU/Nova, KernelSU, KernelSU-Next).
 
 ### Kernel 5.10.246 offsets
 
@@ -300,6 +303,10 @@ Ported the public 5.15 wacom/uhid chain to the 5.10.246 build (released under th
   the verified byte-transfer path; `ensure_ksud()` copies it to `/data/adb/ksud`
   and relabels it. `find_manager_apk()` has a known-package fallback scan under
   `/data/app` for the no-pkg-file path.
+- Device-owner report: manager selection, extraction of the matching
+  `libksud.so`, and module/userspace loading work with all bundled managers
+  (BakaSU, FinaSU, NovaSU/Nova, KernelSU, KernelSU-Next). The detailed log
+  checked in here is KernelSU-Next v3.4.2 at commit `606471e`.
 
 ### 4. Heap spray, CPU affinity, and timing hardening
 
@@ -431,7 +438,10 @@ the child retries its own write to prove the decision is allowed.
   `--avc-mode newest`, default exploit parameters, and `--ksud-mode late-load`;
   `ko_patch` reported `PATCHED=243 MISSING=0`, `finit_module=0`, module live,
   `GRANT_ROOT ioctl rc=0`, `ksud late-load --kmi android12-5.10`, `su` uid 0,
-  and SELinux Enforcing. A preceding app tap aborted at preflight solely
+  and SELinux Enforcing. The device owner also reports the same path works
+  with BakaSU, FinaSU, NovaSU/Nova, and KernelSU in addition to
+  KernelSU-Next (no per-manager logs are stored here). A preceding app tap
+  aborted at preflight solely
   because Shizuku permission had not been granted yet (no kernel touch); after
   permission was granted, the first kernel run succeeded.
 - Still without a separate on-device log: multi-stage/hybrid `--avc-schedule`

@@ -44,6 +44,9 @@ sh ../scripts/fetch-assets.sh
 That builds `exp`/`exp-ksu`, fetches the LKM and manager APK from the pinned
 KernelSU-Next v3.4.2 release (SHA-256 pinned), extracts `libksud.so`, and copies
 `ksu/ko_syms_5.10.246-diting.txt`. Nothing from KernelSU is committed here.
+The device owner reports the manager loader path works with all five
+bundled managers: BakaSU, FinaSU, NovaSU/Nova, KernelSU, and KernelSU-Next
+(the detailed log here is KernelSU-Next v3.4.2 late-load).
 
 ## Usage
 
