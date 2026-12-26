@@ -10,10 +10,12 @@ kernel asset name `ko-syms-5.10.246-diting.txt`; see
 kallsyms dump and a separate garnet offset profile are present, and the
 profile's call sites were cross-checked against the garnet ELF. **All
 recorded success/failure logs are from garnet** (Redmi Note 13 Pro 5G),
-including the 2026-12-12 initial run and the 2026-12-25 KernelSU-Next v3.4.2
-runs (`newest` and `allcand`) at commit `606471e`; see the run records below.
-The garnet profile is therefore `verified: 1` with these runtime records.
-Diting remains a static port with no on-device log.
+including the 2026-12-12 initial run, the 2026-12-25 KernelSU-Next v3.4.2
+runs (`newest` and `allcand`) at commit `606471e`, and the 2026-12-26
+trace-confirmed-reclaim + kprobe-verified AVC runs at commit `7a989aa`
+(official KernelSU v3.3.2, `newest`, single-CPU and eight-CPU); see the run
+records below. The garnet profile is therefore `verified: 1` with these
+runtime records. Diting remains a static port with no on-device log.
 
 ## Device identity
 
@@ -87,11 +89,128 @@ Limits of this evidence:
   The 2026-12-25 commit-`606471e` runs verified KernelSU-Next v3.4.2 with
   manager `com.rifsxd.ksunext`, `--avc-mode newest`, and `--avc-mode allcand`
   with `--ksud-mode late-load` (both runs used the same boot without a reboot
-  for `allcand`, after one failed `allcand` attempt on that boot). Still
-  without a separate on-device log: `--avc-mode percan`, `--avc-mode classic`,
-  multi-stage/hybrid `--avc-schedule` combinations (hybrid work is paused
-  pending a more precise design), and the `--ksud-mode finit_module`
-  userspace-install branch.
+  for `allcand`, after one failed `allcand` attempt on that boot).
+- The 2026-12-26 commit-`7a989aa` runs add trace-confirmed reclaim and
+  kprobe-verified AVC on official KernelSU v3.3.2 (`me.weishu.kernelsu`) with
+  `--avc-mode newest` and `--ksud-mode late-load`, once on one CPU and once
+  across all eight CPUs; they are recorded below. No device log exists yet
+  for `--avc-mode percan`, `--avc-mode classic`, multi-stage/hybrid
+  `--avc-schedule` combinations (hybrid work is paused pending a redesign),
+  or the `--ksud-mode finit_module` userspace-install branch.
+
+## Trace-confirmed reclaim and kprobe-verified AVC (2026-12-26)
+
+This work extends the `fix/avc-hybrid-fallback` baseline at `ed07bc5` with
+four commits on `feat/trace-verified-reclaim-avc`, ending at `7a989aa`. All
+edits are in `tool/patch.py` and its generated `tool/src/exp.c`; the app,
+KernelSU loader, and the four AVC modes/hybrid schedule logic are retained.
+
+- `77e9324` — trace-confirmed UAF reclaim and kprobe-verified AVC node
+  selection:
+  - `trace_prepare()` now requires both
+    `enable_event:kmem:kmem_cache_alloc` and `enable_event:kmem:kmalloc` to
+    succeed; either failure aborts. `kmalloc` is needed for the cred/blob,
+    touch `input_dev`, and spray records.
+  - The pad UHID device is created and started **outside** the touch capture
+    window, so its `input_dev` allocation cannot compete with the touch
+    device's allocation.
+  - Touch `input_dev` capture scans all CPUs from per-CPU `trace_pipe_raw`
+    (no parent-PID filter, because `uhid_device_add_worker` runs
+    asynchronously). It filters `call_site low21 == 0x1619e0`,
+    `bytes_req == 0x630`, and a canonical pointer
+    `(ptr >> 48) == 0xffff`.
+  - The verified capture CPU is pinned with read-back before
+    `spray_drain()` and `uhid_destroy(fd_t)`; the caller's saved affinity
+    mask is restored before the multi-CPU spray. A second trace window around
+    the spray must show a record with the captured pointer, `bytes_req ==
+    2048`, matching current PID, capture CPU, and correct spray call-site
+    before the pad MUTE report is allowed to fire. Otherwise the path fails
+    closed.
+  - Three dynamic kprobes are installed under event group `irq` using child
+    comm tag `davcchk`:
+    `p:irq/davcins` on `avc_insert` (`ssid`, `tsid`, `tclass`),
+    `r:irq/davcnod` on `avc_alloc_node` (`$retval` = node), and
+    `p:irq/davcden` on `avc_denied` (`ssid`, `tsid`, `tclass`, `req`).
+    The child reads `/trace` text first, correlates
+    `davcins -> davcnod` with a `davcden` decision filtered to
+    `tclass == 1` and `requested == 128`, then intersects that node set with
+    raw `kmem_cache_alloc` records at `AVC_SITE_LOW21 == 0xc44e0`.
+  - `probe_ok` is passed from child to parent. The parent refuses to patch
+    when `probe_ok` is zero, requires strict `pre=1` and `post=1`, and stops
+    closed on setup/verification failure. Probes are disabled and deleted on
+    every cleanup path.
+- `5dce49d` — AVC-only scope and ordered wacom trio:
+  - Restored shared `direct_uaf_write_ex()` byte-identical to `ed07bc5`, so
+    the first credential/capability stage keeps baseline behavior.
+  - Added `avc_direct_uaf_write_verified_ex()` plus
+    `avc_direct_uaf_write()` / `avc_direct_uaf_write_syn()`; only AVC-stage
+    writes use them: fsuid zero at `R + 0x1c`, node flags at `node + 28`, and
+    hybrid candidate-key invalidation.
+  - Each wacom HID device unconditionally allocates three `input_dev` objects
+    in order pen/touch/pad at the same site/size (`0x1619e0` / `0x630`).
+    Capture now requires exactly three ordered unique candidates on one CPU
+    and selects index 1 (`touch_cands[1]`, matching
+    `wacom_parse_and_register` +0x338 copied to `shared->touch_input`).
+    Missing, extra, duplicate, or multi-CPU candidates fail closed.
+- `db8cc98` — spray call-site correction:
+  - Disassembly of the AF_UNIX stream path
+    `unix_stream_sendmsg -> sock_alloc_send_pskb -> alloc_skb_with_frags ->
+    __alloc_skb -> __kmalloc_track_caller` showed that `__alloc_skb` passes
+    the `alloc_skb_with_frags` return address in `x2`. The `bl __alloc_skb`
+    return address is `0xffffffc0092d9730`, so the only accepted spray
+    call-site is `TRACE_SPRAY_SITE_LOW21 == 0xd9730` (replacing the earlier
+    `0xd32c0`/`0xd3340` pair).
+- `7a989aa` — overflow-proof incremental trace verification:
+  - A failed run on `db8cc98` (boot `177e37a0-64fd-46f5-8fbb-45a623681cdc`,
+    uptime 106 s, `--cpu 0-7`) captured touch on CPU7, then reported
+    `reclaim unverified ... cpu=7 n=1449984`: 1449984 bytes is 354 full
+    4096-byte pages, the complete 1410 KB per-CPU ring, so the reclaim record
+    was overwritten before a post-spray read.
+  - The AVC verified path now resets trace, opens the capture CPU's
+    `trace_pipe_raw` non-blocking, and enables tracing **before**
+    `spray_drain()`/`uhid_destroy()`, avoiding tracefs setup between the free
+    and the spray. `avc_spray_spread_verified()` keeps the 384-write chunk
+    schedule and absolute monotonic deadlines of `spray_spread()`, but after
+    every chunk consumes and scans all currently available full trace pages
+    through `trace_spray_scan_fd()`. It performs a final drain after tracing
+    is disabled. The same pointer/`bytes_req == 2048`/PID/CPU/site checks are
+    enforced; unverified reclaim still prevents the pad MUTE report.
+  - Failure diagnostics record `bytes=pidn=ptrn=preq/psite/plow=reqn=siten=site/low`
+    counters and samples without changing stage 1.
+  - Validation: `python3 tool/patch.py` double-generation is deterministic
+    (final generated `tool/src/exp.c` SHA-256
+    `048c665c43e9452468a2ace3780b0e97dcfcfc3c17e37168b78ca2a8f176176a`), both
+    `gcc -fsyntax-only -Wall -Wextra -Wno-unused-parameter` variants pass
+    (only the two pre-existing unused warnings under `DITING_NO_KSU`),
+    `git diff --check` is clean, and `direct_uaf_write_ex()` remains
+    byte-identical to `ed07bc5`.
+
+### What each addition achieved (incremental results)
+
+| Commit | Addition | Result achieved / runtime evidence |
+|---|---|---|
+| `ed07bc5` (baseline, `fix/avc-hybrid-fallback`) | Existing cred/caps UAF writes, AVC modes/hybrid schedule, plain post-spray path | No trace-confirmed reclaim and no kprobes; prior garnet newest/allcand runs succeeded (2026-12-25) but AVC reclaim was not independently verified and a wrong spray call-site could not be ruled out |
+| `77e9324` | Trace-confirmed UAF reclaim, dynamic AVC kprobes, `probe_ok` fail-closed plumbing, strict `pre=1`/`post=1` | Implemented the verification mechanism and AVC node correlation, but applied verified reclaim inside shared `direct_uaf_write_ex()`, which regressed first-stage behavior; no accepted end-to-end verified result before correction |
+| `5dce49d` | Restored baseline `direct_uaf_write_ex()`; AVC-only verified helper; ordered pen/touch/pad capture selecting index 1 | First-stage helper became byte-identical to baseline; ordered touch capture produced `candidates=3` on the device path. That earlier AVC run still stopped at spray reclaim verification with `n=1036288` (253 pages, below the 354-page ring capacity), consistent with the then-wrong spray call-site; no AVC node write, module load, or root proof was achieved there |
+| `db8cc98` | Corrected spray call-site to `0xd9730` from `alloc_skb_with_frags` disassembly | Fresh-boot garnet run at uptime 106 s (boot `177e37a0-...`, `--cpu 0-7`) passed touch capture and printed `touch input_dev=0xffffff899f984000 cpu=7 candidates=3`, then failed closed with `reclaim unverified ptr=0xffffff899f984000 cpu=7 n=1449984`. Because `n=1449984` is the full 354-page/1410 KB ring, the result isolated ring overwrite as the remaining blocker; exit 1, Enforcing, `ksu_loaded=false`, no panic |
+| `7a989aa` | Incremental `trace_pipe_raw` drain/scan per 384-write chunk, second trace window opened before the free, failure diagnostics | First complete verified successes on garnet: run A (`--cpu 0`, fresh boot, uptime 211 s) passed fsuid and node writes and completed round 1 at 214 ms / total 3669 ms; run B (`--cpu 0-7`, fresh boot, uptime 92 s, `--patch-delay 5`) verified six UAF writes across capture CPUs 5/4/2/4/6/6, used 4 tries on node 1, then a fresh node in round 2 succeeded at 48 ms / total 8146 ms. Both loaded KernelSU v3.3.2, obtained uid 0 in `u:r:ksu:s0`, kept SELinux `Enforcing`, and exited 0 |
+
+Across those commits the generator was re-run twice with identical output,
+both syntax-check variants passed, `git diff --check` stayed clean, and the
+first-stage `direct_uaf_write_ex()` block was rechecked against `ed07bc5`.
+No record exists of a successful on-device run of the earlier wrong-call-site
+or wrong-ring-drain states; those were negative stages, documented above to
+avoid claiming unverified success.
+
+Runtime limits for this addition: the 2026-12-26 garnet runs below exercised
+only `--avc-mode newest` with official KernelSU v3.3.2 and `late-load`. The
+kprobes are temporary tracefs objects created and removed per child trigger,
+not a persistent kernel modification; the kernel must expose writable
+`kprobe_events` (confirmed on garnet, where `probe=1` was observed). The
+`allcand` path has only the earlier 2026-12-25 `606471e` KernelSU-Next log;
+`percan`, `classic`, hybrid scheduling, and `finit_module` userspace install
+remain unverified on-device at `7a989aa`. All fail-closed paths abort before
+any unverified write.
 
 ## Verified results
 
@@ -186,6 +305,103 @@ Notes:
   (`4` → `8`), so this log alone does not isolate which change produced the
   fresh candidate and ready state. It is recorded as a same-boot successful
   `allcand` sequence, not as a claim that retrying after any failure is safe.
+
+### 2026-12-26 (commit `7a989aa`, KernelSU v3.3.2, trace-confirmed AVC)
+
+Both runs used app commit `7a989aa39aea7bb8854182b6ba241eac0aaea7b3`
+(`[*] App commit: 7a989aa39aea`), official KernelSU manager
+`me.weishu.kernelsu` installed at `v3.3.2`, `--avc-mode newest`,
+`--ksud-mode late-load`, and `--syms /data/local/tmp/ko-syms-5.10.246-diting.txt`.
+Both were fresh boots with SELinux `Enforcing`, and no panic/reboot occurred.
+The `PATCHED=237 MISSING=0` count differs from the 243 symbols used with
+KernelSU-Next v3.4.2; vermagic still matched and the module loaded live.
+
+| Run | Boot / preflight | Command | AVC result |
+|---|---|---|---|
+| A — single CPU | `cc737993-4330-4f22-bdce-3f036a6910b6`, uptime 211 s, Enforcing | `--spread 16384 1200 --cpu 0 --patch-delay 30 --avc-mode newest --attempts 2 --ksud-mode late-load` | round 1 succeeded on try 1 (`enforce=0`, elapsed 214 ms); total 3669 ms, 1 round |
+| B — eight CPUs | `be511415-6328-4abd-b0dd-31459585897d`, uptime 92 s, Enforcing | `--spread 16384 1200 --cpu 0-7 --patch-delay 5 --avc-mode newest --attempts 4 --ksud-mode late-load` | round 1 four tries all returned `enforce=1`; round 2 opened a fresh node and succeeded on try 1 (`enforce=0`, elapsed 48 ms); total 8146 ms, 2 rounds |
+
+Shared credential and KernelSU prepatch facts:
+
+- Run A: KASLR slide `0x1e5d200000`, 2 cred candidates on CPU0, euid oracle hit
+  candidate 1/2 on try 1, caps stage reached
+  `CapEff=0x0005000e0005000e`, `CapBnd=0xe`, `CapPrm=0x0005000e0005000e`,
+  uid/gid 0. `PATCHED=237 MISSING=0`, vermagic
+  `5.10.246-android12-9-00021-gc9ff65e4f0d7-ab15866348 SMP preempt mod_unload
+  modversions aarch64`.
+- Run B: KASLR slide `0x24e1200000`, cred trace pairs on CPU4 (1) and CPU5 (2),
+  2 candidates, euid oracle hit candidate 1/2 on try 1, same caps/ids result,
+  `PATCHED=237 MISSING=0`, same vermagic.
+
+Run A (`7a989aa`, single CPU, trace-verified AVC):
+
+- First AVC-stage verified write (fsuid zero at `R+0x1c`):
+  `touch input_dev=0xffffff8848dc8800 cpu=0 candidates=3`.
+- Child B trigger: `pre=1 open=1 errno=0 fsuid=0 post=1 probe=1 candidates=1
+  0xffffff800886e120`; parent verified the kprobe-correlated candidate.
+- Node-flags write: `touch input_dev=0xffffff87dcd6c800 cpu=0 candidates=3`;
+  child retry returned `enforce=0`; `round=1 mode=newest delay=30 elapsed=214ms
+  try=1 enf=0 cand=0`; `avc total=3669ms rounds=1 result=ok`.
+- KernelSU/userspace: `finit_module=0 errno=0`, `module live`,
+  `GRANT_ROOT ioctl: rc=0 errno=0`,
+  `/data/adb/ksud late-load --kmi android12-5.10`,
+  `userspace failures=0 module=1 enforce=1`, `KSU_DONE rc=0`.
+- Proof: `CHILD uid=0 euid=0 gid=0 pid=23353`, `ctx=u:r:ksu:s0`, rootserver
+  `uid=0 euid=0 gid=0 ... enforce=1` with `Uid: 0 0 2000 0`; executable proof
+  `Enforcing`; `kernelsu 249856 0 - Live`; `exp exit code=0`, same boot,
+  `ksu_loaded=true`; `su_uid0=true su_enforce=true module_loaded=true`; app
+  `[+] SUCCESS`.
+
+Run B (`7a989aa`, eight CPUs, trace-verified AVC):
+
+- First AVC-stage verified write (fsuid zero at `R+0x1c`):
+  `touch input_dev=0xffffff88a25f6800 cpu=5 candidates=3`.
+- Round 1 child B trigger: `pre=1 open=1 errno=0 fsuid=0 post=1 probe=1
+  candidates=1 0xffffff87ef9c33a8`. Four verified node-flags attempts followed,
+  all with `candidates=3`, and the child retry still returned `enforce=1`:
+
+  | Round 1 try | Touch `input_dev` | CPU | Elapsed | Retry |
+  |---|---|---|---|---|
+  | 1 | `0xffffff88aa2e4000` | 4 | 45 ms | `enforce=1` |
+  | 2 | `0xffffff894d4ad000` | 2 | 76 ms | `enforce=1` |
+  | 3 | `0xffffff88245eb000` | 4 | 64 ms | `enforce=1` |
+  | 4 | `0xffffff8822d05000` | 6 | 135 ms | `enforce=1` |
+
+- Round 2 child B trigger opened a fresh node:
+  `pre=1 open=1 errno=0 fsuid=0 post=1 probe=1 candidates=1
+  0xffffff8954e1fb88`. Its first (and only) patch attempt used
+  `touch input_dev=0xffffff8826561000 cpu=6 candidates=3`, and the child retry
+  returned `enforce=0` at `elapsed=48ms`. AVC finished
+  `total=8146ms rounds=2 result=ok`.
+- `--attempts 4` is the maximum number of rounds, not the number of tries per
+  node: round 1 used its four built-in tries on the first node, then round 2
+  succeeded on its first try. Across AVC, all six UAF writes (fsuid zero, four
+  failed node-1 attempts, one successful node-2 attempt) passed
+  trace-confirmed reclaim without `reclaim unverified`. Both triggers printed
+  `probe=1 candidates=1`, confirming kprobe correlation of the
+  `tclass=1/requested=128` decision each time.
+- KernelSU/userspace: `finit_module=0 errno=0`, `enforcing restored after
+  finit_module: 1`, `module live`, `GRANT_ROOT ioctl: rc=0 errno=0`,
+  `/data/adb/ksud late-load --kmi android12-5.10`,
+  `userspace failures=0 module=1 enforce=1`, `KSU_DONE rc=0`.
+- Proof: `CHILD uid=0 euid=0 gid=0 pid=16903`, `ctx=u:r:ksu:s0`, rootserver
+  `uid=0 euid=0 gid=0 ... enforce=1` with `Uid: 0 0 2000 0`; executable proof
+  `Enforcing`; `kernelsu 249856 0 - Live`; `exp exit code=0`, same boot,
+  `ksu_loaded=true`; `su_uid0=true su_enforce=true module_loaded=true`; app
+  `[+] SUCCESS`. The proof shell's `ls: /data/adb/ksud: Permission denied` is
+  only the shell-domain listing restriction; the loader itself recorded
+  `userspace failures=0` and `KSU_DONE rc=0`.
+
+Why run B matters:
+
+- It exercises `--cpu 0-7` with capture CPUs 5, 4, 2, 4, 6, 6 and six
+  successful reclaim verifications across different per-CPU trace rings. This
+  confirms the `7a989aa` incremental `trace_pipe_raw` drain works on the
+  multi-CPU path that filled the 1410 KB ring on `db8cc98`.
+- It verifies two separate AVC nodes (`0xffffff87ef9c33a8` then
+  `0xffffff8954e1fb88`) and fresh-candidate selection after a failed round.
+- It does not change the safety rules: 92 s uptime succeeded here, but a
+  ~90 s attempt had panicked earlier, and a reclaim miss can still panic.
 
 ## Shared symbol assets
 
