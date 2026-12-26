@@ -107,6 +107,8 @@ public class MainActivity extends Activity {
     private static final String DEF_AVC_MODE = "newest";
     private static final String K_ATTEMPTS = "attempts";
     private static final String DEF_ATTEMPTS = "4";
+    private static final String K_AVC_TRIES = "avc_tries";
+    private static final String DEF_AVC_TRIES = "0";
     private static final String K_KSUD_MODE = "ksud_mode";
     private static final String DEF_KSUD_MODE = "finit_module";
     private static final String K_AVC_SCHED = "avc_sched";
@@ -780,7 +782,8 @@ public class MainActivity extends Activity {
     }
 
     private static String validateRunParams(String cpu, String spray, String spread,
-            String delay, String avcMode, String sched, String attempts, String ksudMode) {
+            String delay, String avcMode, String sched, String attempts,
+            String avcTries, String ksudMode) {
         if (!validCpuSpec(cpu)) return "CPU spec must look like 0, 0-7, 4-7 or 0,2 (CPUs 0-7).";
         if (!isNumericInRange(spray, 1, 65536)) return "Spray count must be 1..65536.";
         if (!isNumericInRange(spread, 1, 60000)) return "Spread ms must be 1..60000.";
@@ -790,6 +793,8 @@ public class MainActivity extends Activity {
             return "Invalid AVC hybrid schedule (rounds 1..16, delay 0..500, max 16 total rounds).";
         }
         if (!isNumericInRange(attempts, 1, 16)) return "Attempts must be 1..16.";
+        if (!isNumericInRange(avcTries, 0, 16))
+            return "AVC tries must be 0 (auto) or 1..16.";
         if (!validKsudMode(ksudMode)) return "Invalid ksud mode.";
         return null;
     }
@@ -1014,6 +1019,39 @@ public class MainActivity extends Activity {
             @Override public void onNothingSelected(AdapterView<?> p) {}
         });
 
+        // --- AVC tries per candidate/stage ---
+        TextView lTries = new TextView(this);
+        lTries.setText("AVC tries per candidate/stage "
+                + "(Auto: newest 4, percan 2, hybrid 1; 1..16 overrides both modes)");
+        lay.addView(lTries);
+        final String[] triesOpts = {"Auto", "1", "2", "3", "4", "Custom..."};
+        final String[] triesVals = {"0", "1", "2", "3", "4"};
+        final Spinner spTries = new Spinner(this);
+        spTries.setAdapter(new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item, triesOpts));
+        lay.addView(spTries);
+        final EditText eTries = new EditText(this);
+        eTries.setHint("custom AVC tries (1..16)");
+        eTries.setInputType(InputType.TYPE_CLASS_NUMBER);
+        eTries.setVisibility(android.view.View.GONE);
+        lay.addView(eTries);
+        String curTries = getPref(K_AVC_TRIES, DEF_AVC_TRIES);
+        boolean triesFound = false;
+        for (int i = 0; i < triesVals.length; i++)
+            if (triesVals[i].equals(curTries)) { spTries.setSelection(i); triesFound = true; break; }
+        if (!triesFound) {
+            spTries.setSelection(triesOpts.length - 1);
+            eTries.setText(curTries);
+            eTries.setVisibility(android.view.View.VISIBLE);
+        }
+        spTries.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> p, android.view.View v, int pos, long id) {
+                eTries.setVisibility(pos == triesOpts.length - 1
+                        ? android.view.View.VISIBLE : android.view.View.GONE);
+            }
+            @Override public void onNothingSelected(AdapterView<?> p) {}
+        });
+
         // --- ksud mode ---
         TextView lKsud = new TextView(this);
         lKsud.setText("ksud mode");
@@ -1086,10 +1124,17 @@ public class MainActivity extends Activity {
                 } else {
                     att = ((String) spAtt.getSelectedItem()).trim();
                 }
+                String avcTries;
+                if (spTries.getSelectedItemPosition() == triesOpts.length - 1) {
+                    avcTries = eTries.getText().toString().trim();
+                    if (avcTries.isEmpty()) avcTries = DEF_AVC_TRIES;
+                } else {
+                    avcTries = triesVals[spTries.getSelectedItemPosition()];
+                }
                 String ksudMode = (String) spKsud.getSelectedItem();
 
                 String err = validateRunParams(cpu, spray, spread, delay,
-                        avcMode, sched, att, ksudMode);
+                        avcMode, sched, att, avcTries, ksudMode);
                 if (err != null) {
                     new AlertDialog.Builder(MainActivity.this)
                             .setTitle("Invalid run params")
@@ -1106,6 +1151,7 @@ public class MainActivity extends Activity {
                 setPref(K_AVC_MODE, avcMode);
                 setPref(K_AVC_SCHED, sched);
                 setPref(K_ATTEMPTS, att);
+                setPref(K_AVC_TRIES, avcTries);
                 setPref(K_KSUD_MODE, ksudMode);
                 onGo.run();
             })
@@ -1148,9 +1194,10 @@ public class MainActivity extends Activity {
         String avcMode = getPref(K_AVC_MODE, DEF_AVC_MODE).trim();
         String sched = getPref(K_AVC_SCHED, DEF_AVC_SCHED).trim();
         String attempts = getPref(K_ATTEMPTS, DEF_ATTEMPTS).trim();
+        String avcTries = getPref(K_AVC_TRIES, DEF_AVC_TRIES).trim();
         String ksudMode = getPref(K_KSUD_MODE, DEF_KSUD_MODE).trim();
         String paramErr = validateRunParams(cpu, spray, spread, delay,
-                avcMode, sched, attempts, ksudMode);
+                avcMode, sched, attempts, avcTries, ksudMode);
         if (paramErr != null) {
             append("[-] Invalid stored run params: " + paramErr);
             append("[!] Open a root button and re-enter valid Run params.");
@@ -1217,6 +1264,8 @@ public class MainActivity extends Activity {
             }
             argv.add("--attempts");
             argv.add(attempts);
+            argv.add("--avc-tries");
+            argv.add(avcTries);
             argv.add("--ksud-mode");
             argv.add(ksudMode);
             if (ksu) {
