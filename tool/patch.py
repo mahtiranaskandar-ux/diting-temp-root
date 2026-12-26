@@ -1760,6 +1760,8 @@ static int direct_uaf_write_ex("""
         }
         else if (!strcmp(argv[i], "--attempts") && i + 1 < argc)
             attempts = atol(argv[++i]);
+        else if (!strcmp(argv[i], "--avc-rounds") && i + 1 < argc)
+            attempts = atol(argv[++i]);
         else if (!strcmp(argv[i], "--avc-tries") && i + 1 < argc)
             avc_tries = atol(argv[++i]);
         else if (!strcmp(argv[i], "--ksud-mode") && i + 1 < argc) {
@@ -2485,8 +2487,8 @@ static int direct_uaf_write_ex("""
     _usage_new = (
         "        \"usage: %s [--spray N] [--spread N MS] [--cpu SPEC] [--syms PATH]\\n\"\n"
         "        \"          [--patch-delay MS] [--avc-mode newest|allcand|percan|classic]\\n\"\n"
-        "        \"          [--avc-schedule MODE:ROUNDS[:DELAY],...] [--attempts N]\\n\"\n"
-        "        \"          [--avc-tries N] [--ksud-mode finit_module|late-load]\\n\"\n"
+        "        \"          [--avc-schedule MODE:ROUNDS[:DELAY],...] [--avc-rounds N]\\n\"\n"
+        "        \"          [--avc-tries N] [--attempts N] [--ksud-mode finit_module|late-load]\\n\"\n"
     )
     if text.count(_usage_old) != 1:
         die("usage line not found")
@@ -2698,10 +2700,11 @@ static int parse_cpu_spec(const char *spec, int *mask_out) {
                     }
                 }
             }
-        } else if (!strcmp(argv[i], "--attempts")) {
+        } else if (!strcmp(argv[i], "--avc-rounds") ||
+                   !strcmp(argv[i], "--attempts")) {
             if (i + 1 >= argc ||
                 parse_long_range(argv[++i], 1, 16, &attempts) != 0) {
-                fprintf(stderr, "[-] invalid --attempts (1..16)\n");
+                fprintf(stderr, "[-] invalid --avc-rounds/--attempts (1..16)\n");
                 return 2;
             }
         } else if (!strcmp(argv[i], "--avc-tries")) {
@@ -3008,8 +3011,14 @@ static int parse_cpu_spec(const char *spec, int *mask_out) {
         "        avc_max_rounds = 4;\n"
         "    else if (avc_max_rounds > 16)\n"
         "        avc_max_rounds = 16;\n"
-        "    printf(\"[*] avc: max_rounds=%d (--attempts=%ld) "
-        "avc_tries=%ld (0=auto)\\n\", avc_max_rounds, attempts, avc_tries);\n"
+        "    if (avc_sched_n > 0)\n"
+        "        printf(\"[*] avc: max_rounds=%d (hybrid schedule) \"\n"
+        "               \"avc_tries=%ld (0=auto)\\n\",\n"
+        "               avc_max_rounds, avc_tries);\n"
+        "    else\n"
+        "        printf(\"[*] avc: max_rounds=%d (avc_rounds=%ld) \"\n"
+        "               \"avc_tries=%ld (0=auto)\\n\",\n"
+        "               avc_max_rounds, attempts, avc_tries);\n"
     )
     if text.count(_old) != 1:
         die("avc fsuid/attempts block not found")

@@ -105,8 +105,9 @@ public class MainActivity extends Activity {
     private static final String DEF_PATCH_DELAY = "30";
     private static final String K_AVC_MODE = "avc_mode";
     private static final String DEF_AVC_MODE = "newest";
-    private static final String K_ATTEMPTS = "attempts";
-    private static final String DEF_ATTEMPTS = "4";
+    private static final String K_AVC_ROUNDS = "avc_rounds";
+    private static final String DEF_AVC_ROUNDS = "4";
+    private static final String K_ATTEMPTS_LEGACY = "attempts";
     private static final String K_AVC_TRIES = "avc_tries";
     private static final String DEF_AVC_TRIES = "0";
     private static final String K_KSUD_MODE = "ksud_mode";
@@ -782,7 +783,7 @@ public class MainActivity extends Activity {
     }
 
     private static String validateRunParams(String cpu, String spray, String spread,
-            String delay, String avcMode, String sched, String attempts,
+            String delay, String avcMode, String sched, String avcRounds,
             String avcTries, String ksudMode) {
         if (!validCpuSpec(cpu)) return "CPU spec must look like 0, 0-7, 4-7 or 0,2 (CPUs 0-7).";
         if (!isNumericInRange(spray, 1, 65536)) return "Spray count must be 1..65536.";
@@ -792,7 +793,7 @@ public class MainActivity extends Activity {
         if (!validAvcSchedule(sched)) {
             return "Invalid AVC hybrid schedule (rounds 1..16, delay 0..500, max 16 total rounds).";
         }
-        if (!isNumericInRange(attempts, 1, 16)) return "Attempts must be 1..16.";
+        if (!isNumericInRange(avcRounds, 1, 16)) return "AVC rounds must be 1..16.";
         if (!isNumericInRange(avcTries, 0, 16))
             return "AVC tries must be 0 (auto) or 1..16.";
         if (!validKsudMode(ksudMode)) return "Invalid ksud mode.";
@@ -989,9 +990,10 @@ public class MainActivity extends Activity {
             @Override public void onNothingSelected(AdapterView<?> p) {}
         });
 
-        // --- Attempts ---
+        // --- AVC rounds (standalone/normal mode) ---
         TextView lAtt = new TextView(this);
-        lAtt.setText("Attempts");
+        lAtt.setText("AVC rounds (normal mode: fresh trigger each round, 1..16; "
+                + "hybrid schedule defines its own rounds)");
         lay.addView(lAtt);
         final String[] attOpts = {"1", "2", "3", "4", "Custom..."};
         final Spinner spAtt = new Spinner(this);
@@ -999,10 +1001,12 @@ public class MainActivity extends Activity {
                 android.R.layout.simple_spinner_dropdown_item, attOpts));
         lay.addView(spAtt);
         final EditText eAtt = new EditText(this);
-        eAtt.setHint("custom attempts (1..16)");
+        eAtt.setHint("custom AVC rounds (1..16)");
+        eAtt.setInputType(InputType.TYPE_CLASS_NUMBER);
         eAtt.setVisibility(android.view.View.GONE);
         lay.addView(eAtt);
-        String curAtt = getPref(K_ATTEMPTS, DEF_ATTEMPTS);
+        String curAtt = getPref(K_AVC_ROUNDS,
+                getPref(K_ATTEMPTS_LEGACY, DEF_AVC_ROUNDS));
         boolean attFound = false;
         for (int i = 0; i < attOpts.length - 1; i++)
             if (attOpts[i].equals(curAtt)) { spAtt.setSelection(i); attFound = true; break; }
@@ -1117,12 +1121,12 @@ public class MainActivity extends Activity {
                     }
                 }
                 String sched = hb.toString();
-                String att;
+                String avcRounds;
                 if (spAtt.getSelectedItemPosition() == attOpts.length - 1) {
-                    att = eAtt.getText().toString().trim();
-                    if (att.isEmpty()) att = DEF_ATTEMPTS;
+                    avcRounds = eAtt.getText().toString().trim();
+                    if (avcRounds.isEmpty()) avcRounds = DEF_AVC_ROUNDS;
                 } else {
-                    att = ((String) spAtt.getSelectedItem()).trim();
+                    avcRounds = ((String) spAtt.getSelectedItem()).trim();
                 }
                 String avcTries;
                 if (spTries.getSelectedItemPosition() == triesOpts.length - 1) {
@@ -1134,7 +1138,7 @@ public class MainActivity extends Activity {
                 String ksudMode = (String) spKsud.getSelectedItem();
 
                 String err = validateRunParams(cpu, spray, spread, delay,
-                        avcMode, sched, att, avcTries, ksudMode);
+                        avcMode, sched, avcRounds, avcTries, ksudMode);
                 if (err != null) {
                     new AlertDialog.Builder(MainActivity.this)
                             .setTitle("Invalid run params")
@@ -1150,7 +1154,8 @@ public class MainActivity extends Activity {
                 setPref(K_PATCH_DELAY, delay);
                 setPref(K_AVC_MODE, avcMode);
                 setPref(K_AVC_SCHED, sched);
-                setPref(K_ATTEMPTS, att);
+                setPref(K_ATTEMPTS_LEGACY, avcRounds);
+                setPref(K_AVC_ROUNDS, avcRounds);
                 setPref(K_AVC_TRIES, avcTries);
                 setPref(K_KSUD_MODE, ksudMode);
                 onGo.run();
@@ -1193,11 +1198,12 @@ public class MainActivity extends Activity {
         String delay = getPref(K_PATCH_DELAY, DEF_PATCH_DELAY).trim();
         String avcMode = getPref(K_AVC_MODE, DEF_AVC_MODE).trim();
         String sched = getPref(K_AVC_SCHED, DEF_AVC_SCHED).trim();
-        String attempts = getPref(K_ATTEMPTS, DEF_ATTEMPTS).trim();
+        String avcRounds = getPref(K_AVC_ROUNDS,
+                getPref(K_ATTEMPTS_LEGACY, DEF_AVC_ROUNDS)).trim();
         String avcTries = getPref(K_AVC_TRIES, DEF_AVC_TRIES).trim();
         String ksudMode = getPref(K_KSUD_MODE, DEF_KSUD_MODE).trim();
         String paramErr = validateRunParams(cpu, spray, spread, delay,
-                avcMode, sched, attempts, avcTries, ksudMode);
+                avcMode, sched, avcRounds, avcTries, ksudMode);
         if (paramErr != null) {
             append("[-] Invalid stored run params: " + paramErr);
             append("[!] Open a root button and re-enter valid Run params.");
@@ -1262,8 +1268,8 @@ public class MainActivity extends Activity {
                 argv.add("--avc-schedule");
                 argv.add(sched);
             }
-            argv.add("--attempts");
-            argv.add(attempts);
+            argv.add("--avc-rounds");
+            argv.add(avcRounds);
             argv.add("--avc-tries");
             argv.add(avcTries);
             argv.add("--ksud-mode");
