@@ -8,7 +8,7 @@ is the generator: it reads the pristine 5.15 reference in
 every build, so exploit/tool edits belong in `tool/patch.py`, not only in the
 generated `tool/src/` copies. Commit ids below follow the working history from
 the initial release through the current `feat/trace-verified-reclaim-avc` tip
-(`7a989aa`, based on `fix/avc-hybrid-fallback` `ed07bc5`); existing branch
+(`aceb0e0`, based on `fix/avc-hybrid-fallback` `ed07bc5`); existing branch
 tips were kept unchanged.
 
 ### 1. diting baseline (`e99fdc6`)
@@ -220,12 +220,13 @@ the child retries its own write to prove the decision is allowed.
   checked by re-running `python3 tool/patch.py` (idempotent), compiling with
   `gcc -fsyntax-only -std=gnu11`, and `git diff --check`.
 
-### 7. Trace-confirmed reclaim and kprobe-verified AVC (`77e9324`..`7a989aa`)
+### 7. Trace-confirmed reclaim and kprobe-verified AVC (`77e9324`..`aceb0e0`)
 
 Extends the `fix/avc-hybrid-fallback` baseline (`ed07bc5`) with four commits
-on `feat/trace-verified-reclaim-avc`. The first credential/capability stage
-keeps the baseline shared `direct_uaf_write_ex()` path; trace-confirmed
-reclaim and kprobe verification apply only to AVC-stage writes.
+on `feat/trace-verified-reclaim-avc` plus the hybrid alignment commit
+`aceb0e0`. The first credential/capability stage keeps the baseline shared
+`direct_uaf_write_ex()` path; trace-confirmed reclaim and kprobe
+verification apply only to AVC-stage writes.
 
 - `77e9324` added the verification mechanism:
   - `trace_prepare()` requires both `enable_event:kmem:kmem_cache_alloc` and
@@ -290,6 +291,17 @@ reclaim and kprobe verification apply only to AVC-stage writes.
     prevents the pad MUTE report.
   - Failure diagnostics record `bytes`, `pidn`, `ptrn`, `preq/psite/plow`,
     `reqn`, and `siten/site/low` counters/samples without altering stage 1.
+- `aceb0e0` aligns hybrid `--avc-schedule` stages with standalone mode logic:
+  - `newest` in hybrid now uses the standalone four tries per stage and
+    round-based candidate rotation; `percan` uses two tries per candidate;
+    `classic` selects `cand[0]`. Fresh-candidate filtering and post-failure
+    candidate-key invalidation remain, so each scheduled stage still receives
+    fresh node(s) rather than reusing or caching a failed node.
+  - Generator double-run is deterministic (generated `tool/src/exp.c` SHA-256
+    `755d719879d888e28d5ceaf1187104d9516910263d9d25a71e8566b972d9fa6b`), both
+    syntax-check variants pass, `git diff --check` is clean, and
+    `direct_uaf_write_ex()` remains byte-identical to `ed07bc5`. No separate
+    hybrid runtime log exists yet at `aceb0e0`.
 
 Results achieved on garnet (the only device with runtime logs):
 
@@ -299,18 +311,21 @@ Results achieved on garnet (the only device with runtime logs):
 | `5dce49d` | Restored stage-1 behavior byte-identical to `ed07bc5` and added ordered trio selection (`candidates=3`). The earlier AVC run still failed closed at reclaim verification with `n=1036288` (253 pages), consistent with the then-wrong spray call-site; no AVC write, module load, or root proof resulted |
 | `db8cc98` | Corrected spray call-site to `0xd9730`; fresh-boot run (106 s uptime, `--cpu 0-7`) passed touch capture and failed closed at `reclaim unverified ptr=0xffffff899f984000 cpu=7 n=1449984` (the full per-CPU ring), isolating ring overwrite as the blocker; no panic, no module |
 | `7a989aa` | First complete verified successes on garnet in two fresh-boot runs: single-CPU run (uptime 211 s, `--cpu 0`, `--patch-delay 30`, `--attempts 2`) passed fsuid and node writes, round 1 succeeded in 214 ms (AVC total 3669 ms, 1 round); eight-CPU run (uptime 92 s, `--cpu 0-7`, `--patch-delay 5`, `--attempts 4`) verified six AVC-stage writes across capture CPUs 5/4/2/4/6/6, used four tries on node `0xffffff87ef9c33a8`, then opened a fresh node `0xffffff8954e1fb88` in round 2 and succeeded on try 1 in 48 ms (total 8146 ms, 2 rounds). Both runs used official KernelSU v3.3.2 (`me.weishu.kernelsu`), `--avc-mode newest`, `--ksud-mode late-load`, loaded the module, obtained `uid=0` in `u:r:ksu:s0` with SELinux still `Enforcing`, and exited 0 |
+| `aceb0e0` | Aligned hybrid stages to standalone AVC mode behavior while keeping fresh-node invalidation; static/generator validation only, no separate hybrid runtime log yet |
 
 Validation after the commits: `python3 tool/patch.py` generated
 `tool/src/exp.c` deterministically (SHA-256
-`048c665c43e9452468a2ace3780b0e97dcfcfc3c17e37168b78ca2a8f176176a` on double
-run), both syntax-check variants passed, `git diff --check` was clean, and
-`direct_uaf_write_ex()` remained byte-identical to `ed07bc5`. No successful
-log exists for the earlier wrong-call-site or full-ring-overwrite states;
-those are documented as negative stages. Runtime limits: the 2026-12-26
-verified runs exercised only `--avc-mode newest` with official KernelSU
-v3.3.2 and `late-load`; `allcand` has only the earlier 2026-12-25
-KernelSU-Next log, and `percan`, `classic`, hybrid `--avc-schedule`, and
-`finit_module` userspace install remain unverified on-device at `7a989aa`.
+`048c665c43e9452468a2ace3780b0e97dcfcfc3c17e37168b78ca2a8f176176a` at
+`7a989aa` and `755d719879d888e28d5ceaf1187104d9516910263d9d25a71e8566b972d9fa6b`
+after `aceb0e0` on double run), both syntax-check variants passed,
+`git diff --check` was clean, and `direct_uaf_write_ex()` remained
+byte-identical to `ed07bc5`. No successful log exists for the earlier
+wrong-call-site or full-ring-overwrite states; those are documented as
+negative stages. Runtime limits: the 2026-12-26 verified runs exercised only
+`--avc-mode newest` with official KernelSU v3.3.2 and `late-load`; `allcand`
+has only the earlier 2026-12-25 KernelSU-Next log, and `percan`, `classic`,
+hybrid `--avc-schedule`, and `finit_module` userspace install remain
+unverified on-device at `7a989aa`/`aceb0e0`.
 
 ### Verification limits and resume notes
 
@@ -345,11 +360,11 @@ KernelSU-Next log, and `percan`, `classic`, hybrid `--avc-schedule`, and
   and `--ksud-mode late-load`, once on one CPU and once on eight CPUs (see
   section 7 and `garnet-5.10.246.md`).
 - Still without a separate on-device log: `--avc-mode percan`, `--avc-mode
-  classic`, multi-stage/hybrid `--avc-schedule` combinations (hybrid work is
-  paused pending a more precise design), and the `--ksud-mode finit_module`
-  userspace-install branch (the module itself is loaded via `finit_module` in
-  both modes). Do not mark those specific paths as device-verified until a log
-  is saved.
+  classic`, multi-stage/hybrid `--avc-schedule` combinations (hybrid stages
+  now mirror standalone mode logic; awaiting a device log), and the
+  `--ksud-mode finit_module` userspace-install branch (the module itself is
+  loaded via `finit_module` in both modes). Do not mark those specific paths
+  as device-verified until a log is saved.
 - For diting, still unverified on device: the boot KASAN/MTE state (a
   tag-faulting UAF would stop the chain), tracefs trigger write permission,
   evdev read access, SELinux policy around the enforce open, and KSU manager

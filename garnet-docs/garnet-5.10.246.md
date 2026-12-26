@@ -93,17 +93,19 @@ Limits of this evidence:
 - The 2026-12-26 commit-`7a989aa` runs add trace-confirmed reclaim and
   kprobe-verified AVC on official KernelSU v3.3.2 (`me.weishu.kernelsu`) with
   `--avc-mode newest` and `--ksud-mode late-load`, once on one CPU and once
-  across all eight CPUs; they are recorded below. No device log exists yet
-  for `--avc-mode percan`, `--avc-mode classic`, multi-stage/hybrid
-  `--avc-schedule` combinations (hybrid work is paused pending a redesign),
-  or the `--ksud-mode finit_module` userspace-install branch.
+  across all eight CPUs; they are recorded below. Hybrid stages are aligned
+  with standalone mode logic in `aceb0e0`, but have no separate device log
+  yet. No device log exists yet for `--avc-mode percan`, `--avc-mode
+  classic`, multi-stage/hybrid `--avc-schedule` combinations, or the
+  `--ksud-mode finit_module` userspace-install branch.
 
 ## Trace-confirmed reclaim and kprobe-verified AVC (2026-12-26)
 
 This work extends the `fix/avc-hybrid-fallback` baseline at `ed07bc5` with
-four commits on `feat/trace-verified-reclaim-avc`, ending at `7a989aa`. All
-edits are in `tool/patch.py` and its generated `tool/src/exp.c`; the app,
-KernelSU loader, and the four AVC modes/hybrid schedule logic are retained.
+four commits on `feat/trace-verified-reclaim-avc`, ending at `7a989aa`, plus
+the hybrid alignment commit `aceb0e0`. All edits are in `tool/patch.py` and
+its generated `tool/src/exp.c`; the app, KernelSU loader, and the four AVC
+modes/hybrid schedule logic are retained.
 
 - `77e9324` — trace-confirmed UAF reclaim and kprobe-verified AVC node
   selection:
@@ -184,6 +186,17 @@ KernelSU loader, and the four AVC modes/hybrid schedule logic are retained.
     (only the two pre-existing unused warnings under `DITING_NO_KSU`),
     `git diff --check` is clean, and `direct_uaf_write_ex()` remains
     byte-identical to `ed07bc5`.
+- `aceb0e0` — align hybrid stages with standalone AVC mode behavior:
+  - In `--avc-schedule` hybrid mode, `newest` now runs the same four tries
+    per stage and rotation as standalone `newest`, `percan` uses two tries
+    per candidate, and `classic` selects `cand[0]` like standalone classic.
+    Fresh-candidate filtering and post-failure candidate-key invalidation
+    remain, so every scheduled stage still receives fresh node(s).
+  - The generator double-run is deterministic (`tool/src/exp.c` SHA-256
+    `755d719879d888e28d5ceaf1187104d9516910263d9d25a71e8566b972d9fa6b`),
+    both syntax-check variants pass, `git diff --check` is clean, and
+    `direct_uaf_write_ex()` remains byte-identical to `ed07bc5`. No separate
+    hybrid on-device log exists yet at `aceb0e0`.
 
 ### What each addition achieved (incremental results)
 
@@ -194,6 +207,7 @@ KernelSU loader, and the four AVC modes/hybrid schedule logic are retained.
 | `5dce49d` | Restored baseline `direct_uaf_write_ex()`; AVC-only verified helper; ordered pen/touch/pad capture selecting index 1 | First-stage helper became byte-identical to baseline; ordered touch capture produced `candidates=3` on the device path. That earlier AVC run still stopped at spray reclaim verification with `n=1036288` (253 pages, below the 354-page ring capacity), consistent with the then-wrong spray call-site; no AVC node write, module load, or root proof was achieved there |
 | `db8cc98` | Corrected spray call-site to `0xd9730` from `alloc_skb_with_frags` disassembly | Fresh-boot garnet run at uptime 106 s (boot `177e37a0-...`, `--cpu 0-7`) passed touch capture and printed `touch input_dev=0xffffff899f984000 cpu=7 candidates=3`, then failed closed with `reclaim unverified ptr=0xffffff899f984000 cpu=7 n=1449984`. Because `n=1449984` is the full 354-page/1410 KB ring, the result isolated ring overwrite as the remaining blocker; exit 1, Enforcing, `ksu_loaded=false`, no panic |
 | `7a989aa` | Incremental `trace_pipe_raw` drain/scan per 384-write chunk, second trace window opened before the free, failure diagnostics | First complete verified successes on garnet: run A (`--cpu 0`, fresh boot, uptime 211 s) passed fsuid and node writes and completed round 1 at 214 ms / total 3669 ms; run B (`--cpu 0-7`, fresh boot, uptime 92 s, `--patch-delay 5`) verified six UAF writes across capture CPUs 5/4/2/4/6/6, used 4 tries on node 1, then a fresh node in round 2 succeeded at 48 ms / total 8146 ms. Both loaded KernelSU v3.3.2, obtained uid 0 in `u:r:ksu:s0`, kept SELinux `Enforcing`, and exited 0 |
+| `aceb0e0` | Align hybrid stages to standalone AVC mode behavior while keeping fresh-node invalidation between stages | Static/generator validation only: deterministic output, both syntax variants pass, stage-1 `direct_uaf_write_ex()` byte-identical to `ed07bc5`; no separate hybrid runtime log yet |
 
 Across those commits the generator was re-run twice with identical output,
 both syntax-check variants passed, `git diff --check` stayed clean, and the
@@ -209,8 +223,8 @@ not a persistent kernel modification; the kernel must expose writable
 `kprobe_events` (confirmed on garnet, where `probe=1` was observed). The
 `allcand` path has only the earlier 2026-12-25 `606471e` KernelSU-Next log;
 `percan`, `classic`, hybrid scheduling, and `finit_module` userspace install
-remain unverified on-device at `7a989aa`. All fail-closed paths abort before
-any unverified write.
+remain unverified on-device at `7a989aa`/`aceb0e0`. All fail-closed paths
+abort before any unverified write.
 
 ## Verified results
 
@@ -263,9 +277,9 @@ Notes:
   section; it succeeded without rebooting, but that is an observed case and
   does not remove the panic/reclaim-miss risk or replace the reboot advice.
 - Still without a separate on-device log: `--avc-mode percan`, `--avc-mode
-  classic`, multi-stage/hybrid `--avc-schedule` combinations (hybrid work is
-  paused pending a more precise design), and the `--ksud-mode finit_module`
-  userspace-install branch. Do not mark those specific paths as
+  classic`, multi-stage/hybrid `--avc-schedule` combinations (hybrid stages
+  now mirror standalone mode logic; awaiting a device log), and the
+  `--ksud-mode finit_module` userspace-install branch. Do not mark those specific paths as
   device-verified until a log is saved.
 
 ### 2026-12-25 same boot (commit `606471e`, `--avc-mode allcand`)
