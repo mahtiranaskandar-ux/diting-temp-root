@@ -8,7 +8,7 @@ is the generator: it reads the pristine 5.15 reference in
 every build, so exploit/tool edits belong in `tool/patch.py`, not only in the
 generated `tool/src/` copies. Commit ids below follow the working history from
 the initial release through the current `feat/trace-verified-reclaim-avc` tip
-(`aceb0e0`, based on `fix/avc-hybrid-fallback` `ed07bc5`); existing branch
+(`b18a8e2`, based on `fix/avc-hybrid-fallback` `ed07bc5`); existing branch
 tips were kept unchanged.
 
 ### 1. diting baseline (`e99fdc6`)
@@ -220,13 +220,13 @@ the child retries its own write to prove the decision is allowed.
   checked by re-running `python3 tool/patch.py` (idempotent), compiling with
   `gcc -fsyntax-only -std=gnu11`, and `git diff --check`.
 
-### 7. Trace-confirmed reclaim and kprobe-verified AVC (`77e9324`..`aceb0e0`)
+### 7. Trace-confirmed reclaim and kprobe-verified AVC (`77e9324`..`b18a8e2`)
 
 Extends the `fix/avc-hybrid-fallback` baseline (`ed07bc5`) with four commits
-on `feat/trace-verified-reclaim-avc` plus the hybrid alignment commit
-`aceb0e0`. The first credential/capability stage keeps the baseline shared
-`direct_uaf_write_ex()` path; trace-confirmed reclaim and kprobe
-verification apply only to AVC-stage writes.
+on `feat/trace-verified-reclaim-avc` plus the hybrid alignment/UI commits
+`aceb0e0`, `0975f85`, and `b18a8e2`. The first credential/capability stage
+keeps the baseline shared `direct_uaf_write_ex()` path; trace-confirmed
+reclaim and kprobe verification apply only to AVC-stage writes.
 
 - `77e9324` added the verification mechanism:
   - `trace_prepare()` requires both `enable_event:kmem:kmem_cache_alloc` and
@@ -302,6 +302,39 @@ verification apply only to AVC-stage writes.
     syntax-check variants pass, `git diff --check` is clean, and
     `direct_uaf_write_ex()` remains byte-identical to `ed07bc5`. No separate
     hybrid runtime log exists yet at `aceb0e0`.
+- `0975f85` restores one try per hybrid stage by default and adds the
+  controllable `--avc-tries N` option (0=auto, 1..16):
+  - Unset/auto uses 4 tries for standalone `newest`, 2 for standalone
+    `percan`, and 1 for hybrid stages. Explicit 1..16 overrides the
+    per-candidate/stage try count for both standalone AVC modes and hybrid.
+    The app exposes this as "AVC tries per candidate/stage" and passes
+    `--avc-tries` to the exp binary; tries==1 omits the `try` label in logs.
+  - `--attempts N` remains the maximum round count for standalone AVC modes
+    (fresh B trigger per round). In hybrid, the expanded schedule entries
+    define `max_rounds`; `--attempts` is still printed but not used for the
+    round limit.
+  - Validation: deterministic `tool/src/exp.c` SHA-256
+    `69cb7489a695dfd3e5645a07466fb7bfaf472c38bc9d3ff604c35d72092f5090`,
+    both syntax variants pass, `git diff --check` clean, and stage-1
+    `direct_uaf_write_ex()` byte-identical to `ed07bc5`. No separate hybrid
+    runtime log yet.
+- `b18a8e2` adds manual AVC rounds control for normal/standalone (`--avc-mode`)
+  runs:
+  - `--avc-rounds N` is an explicit CLI alias of `--attempts N` (range 1..16,
+    default 4). It limits standalone AVC rounds, each with a fresh B trigger;
+    hybrid `--avc-schedule` rounds come from the expanded schedule and this
+    value is ignored.
+  - The app shows "AVC rounds (normal mode ...)" with preset/custom 1..16
+    input, validates it, migrates the old `attempts` pref to the new
+    `avc_rounds` pref while keeping the legacy key updated, and passes
+    `--avc-rounds` to exp. `usage` documents both `--avc-rounds` and
+    `--attempts`; the AVC start line prints `(hybrid schedule)` in hybrid or
+    `(avc_rounds=N)` standalone.
+  - Validation: deterministic `tool/src/exp.c` SHA-256
+    `e32e54d1379462b2f31d0ab628255cf1b7ade8f21c0f1ec760e8c3c455b1f764`,
+    both syntax variants pass, `git diff --check` clean, and stage-1
+    `direct_uaf_write_ex()` byte-identical to `ed07bc5`. No separate runtime
+    log yet.
 
 Results achieved on garnet (the only device with runtime logs):
 
@@ -312,12 +345,17 @@ Results achieved on garnet (the only device with runtime logs):
 | `db8cc98` | Corrected spray call-site to `0xd9730`; fresh-boot run (106 s uptime, `--cpu 0-7`) passed touch capture and failed closed at `reclaim unverified ptr=0xffffff899f984000 cpu=7 n=1449984` (the full per-CPU ring), isolating ring overwrite as the blocker; no panic, no module |
 | `7a989aa` | First complete verified successes on garnet in two fresh-boot runs: single-CPU run (uptime 211 s, `--cpu 0`, `--patch-delay 30`, `--attempts 2`) passed fsuid and node writes, round 1 succeeded in 214 ms (AVC total 3669 ms, 1 round); eight-CPU run (uptime 92 s, `--cpu 0-7`, `--patch-delay 5`, `--attempts 4`) verified six AVC-stage writes across capture CPUs 5/4/2/4/6/6, used four tries on node `0xffffff87ef9c33a8`, then opened a fresh node `0xffffff8954e1fb88` in round 2 and succeeded on try 1 in 48 ms (total 8146 ms, 2 rounds). Both runs used official KernelSU v3.3.2 (`me.weishu.kernelsu`), `--avc-mode newest`, `--ksud-mode late-load`, loaded the module, obtained `uid=0` in `u:r:ksu:s0` with SELinux still `Enforcing`, and exited 0 |
 | `aceb0e0` | Aligned hybrid stages to standalone AVC mode behavior while keeping fresh-node invalidation; static/generator validation only, no separate hybrid runtime log yet |
+| `0975f85` | Restored hybrid one-try default and added controllable `--avc-tries` in CLI and app UI; static/generator validation only, no separate hybrid runtime log yet |
+| `b18a8e2` | Added manual standalone AVC rounds control (`--avc-rounds` alias and app field/pref) while hybrid keeps schedule-defined rounds; static/generator validation only, no runtime log yet |
 
 Validation after the commits: `python3 tool/patch.py` generated
 `tool/src/exp.c` deterministically (SHA-256
 `048c665c43e9452468a2ace3780b0e97dcfcfc3c17e37168b78ca2a8f176176a` at
-`7a989aa` and `755d719879d888e28d5ceaf1187104d9516910263d9d25a71e8566b972d9fa6b`
-after `aceb0e0` on double run), both syntax-check variants passed,
+`7a989aa`, `755d719879d888e28d5ceaf1187104d9516910263d9d25a71e8566b972d9fa6b`
+after `aceb0e0`, `69cb7489a695dfd3e5645a07466fb7bfaf472c38bc9d3ff604c35d72092f5090`
+after `0975f85`, and
+`e32e54d1379462b2f31d0ab628255cf1b7ade8f21c0f1ec760e8c3c455b1f764`
+after `b18a8e2` on double run), both syntax-check variants passed,
 `git diff --check` was clean, and `direct_uaf_write_ex()` remained
 byte-identical to `ed07bc5`. No successful log exists for the earlier
 wrong-call-site or full-ring-overwrite states; those are documented as
@@ -325,7 +363,7 @@ negative stages. Runtime limits: the 2026-12-26 verified runs exercised only
 `--avc-mode newest` with official KernelSU v3.3.2 and `late-load`; `allcand`
 has only the earlier 2026-12-25 KernelSU-Next log, and `percan`, `classic`,
 hybrid `--avc-schedule`, and `finit_module` userspace install remain
-unverified on-device at `7a989aa`/`aceb0e0`.
+unverified on-device at `7a989aa`/`b18a8e2`.
 
 ### Verification limits and resume notes
 

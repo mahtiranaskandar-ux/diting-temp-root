@@ -94,8 +94,10 @@ Limits of this evidence:
   kprobe-verified AVC on official KernelSU v3.3.2 (`me.weishu.kernelsu`) with
   `--avc-mode newest` and `--ksud-mode late-load`, once on one CPU and once
   across all eight CPUs; they are recorded below. Hybrid stages are aligned
-  with standalone mode logic in `aceb0e0`, but have no separate device log
-  yet. No device log exists yet for `--avc-mode percan`, `--avc-mode
+  with standalone mode logic in `aceb0e0`, default to one try per stage with
+  a `--avc-tries N` override in `0975f85`, and add manual standalone
+  `--avc-rounds N` control in CLI/app UI in `b18a8e2`, but have no separate
+  device log yet. No device log exists yet for `--avc-mode percan`, `--avc-mode
   classic`, multi-stage/hybrid `--avc-schedule` combinations, or the
   `--ksud-mode finit_module` userspace-install branch.
 
@@ -103,8 +105,9 @@ Limits of this evidence:
 
 This work extends the `fix/avc-hybrid-fallback` baseline at `ed07bc5` with
 four commits on `feat/trace-verified-reclaim-avc`, ending at `7a989aa`, plus
-the hybrid alignment commit `aceb0e0`. All edits are in `tool/patch.py` and
-its generated `tool/src/exp.c`; the app, KernelSU loader, and the four AVC
+the hybrid commits `aceb0e0`, `0975f85`, and `b18a8e2`. All edits are in
+`tool/patch.py` and its generated `tool/src/exp.c`, plus the app parameter
+fields in `app/src/com/kris/cve99491/MainActivity.java`; the existing AVC
 modes/hybrid schedule logic are retained.
 
 - `77e9324` — trace-confirmed UAF reclaim and kprobe-verified AVC node
@@ -197,6 +200,34 @@ modes/hybrid schedule logic are retained.
     both syntax-check variants pass, `git diff --check` is clean, and
     `direct_uaf_write_ex()` remains byte-identical to `ed07bc5`. No separate
     hybrid on-device log exists yet at `aceb0e0`.
+- `0975f85` — hybrid one-try default and controllable `--avc-tries`:
+  - Hybrid `--avc-schedule` stages return to one try/pass per stage by
+    default; standalone `newest` keeps 4 tries and `percan` keeps 2 when the
+    new option is unset. `--avc-tries N` (0 = auto, 1..16 explicit) overrides
+    the per-candidate/stage try count for both standalone and hybrid modes
+    from the CLI and the app's "AVC tries per candidate/stage" field.
+  - When tries == 1, AVC output omits the `try` field/label; when tries > 1,
+    existing `try 1..N` diagnostics are emitted.
+  - `--attempts N` remains the standalone AVC maximum round count (fresh B
+    trigger per round); in hybrid the schedule entries define the rounds and
+    `--attempts` is reported but not used for `max_rounds`.
+  - Validation: deterministic `tool/src/exp.c` SHA-256
+    `69cb7489a695dfd3e5645a07466fb7bfaf472c38bc9d3ff604c35d72092f5090`,
+    both syntax variants pass, `git diff --check` is clean, and stage 1
+    remains byte-identical to `ed07bc5`. No separate hybrid runtime log yet.
+- `b18a8e2` — manual AVC rounds control for normal/standalone mode:
+  - Adds `--avc-rounds N` as an explicit CLI alias of `--attempts N` (1..16,
+    default 4); standalone `--avc-mode` runs up to N rounds with a fresh B
+    trigger per round. Hybrid `--avc-schedule` still defines its own rounds
+    and ignores this value.
+  - The app exposes "AVC rounds (normal mode ...)" with preset/custom 1..16
+    input, validates it, stores the new `avc_rounds` pref (migrating the
+    legacy `attempts` pref on read), and passes `--avc-rounds` to exp. The
+    AVC header now prints either `(avc_rounds=N)` or `(hybrid schedule)`.
+  - Validation: deterministic `tool/src/exp.c` SHA-256
+    `e32e54d1379462b2f31d0ab628255cf1b7ade8f21c0f1ec760e8c3c455b1f764`,
+    both syntax variants pass, `git diff --check` is clean, and stage 1
+    remains byte-identical to `ed07bc5`. No separate runtime log yet.
 
 ### What each addition achieved (incremental results)
 
@@ -208,6 +239,8 @@ modes/hybrid schedule logic are retained.
 | `db8cc98` | Corrected spray call-site to `0xd9730` from `alloc_skb_with_frags` disassembly | Fresh-boot garnet run at uptime 106 s (boot `177e37a0-...`, `--cpu 0-7`) passed touch capture and printed `touch input_dev=0xffffff899f984000 cpu=7 candidates=3`, then failed closed with `reclaim unverified ptr=0xffffff899f984000 cpu=7 n=1449984`. Because `n=1449984` is the full 354-page/1410 KB ring, the result isolated ring overwrite as the remaining blocker; exit 1, Enforcing, `ksu_loaded=false`, no panic |
 | `7a989aa` | Incremental `trace_pipe_raw` drain/scan per 384-write chunk, second trace window opened before the free, failure diagnostics | First complete verified successes on garnet: run A (`--cpu 0`, fresh boot, uptime 211 s) passed fsuid and node writes and completed round 1 at 214 ms / total 3669 ms; run B (`--cpu 0-7`, fresh boot, uptime 92 s, `--patch-delay 5`) verified six UAF writes across capture CPUs 5/4/2/4/6/6, used 4 tries on node 1, then a fresh node in round 2 succeeded at 48 ms / total 8146 ms. Both loaded KernelSU v3.3.2, obtained uid 0 in `u:r:ksu:s0`, kept SELinux `Enforcing`, and exited 0 |
 | `aceb0e0` | Align hybrid stages to standalone AVC mode behavior while keeping fresh-node invalidation between stages | Static/generator validation only: deterministic output, both syntax variants pass, stage-1 `direct_uaf_write_ex()` byte-identical to `ed07bc5`; no separate hybrid runtime log yet |
+| `0975f85` | Restore hybrid one-try default, add `--avc-tries` (0=auto, 1..16) in CLI and app UI | Static/static-app/generator validation: deterministic `tool/src/exp.c`, both syntax variants pass, stage-1 byte-identical to `ed07bc5`; no separate hybrid runtime log yet |
+| `b18a8e2` | Add manual `--avc-rounds N` / app AVC rounds field for standalone mode (hybrid keeps schedule-defined rounds) | Static/static-app/generator validation: deterministic `tool/src/exp.c`, both syntax variants pass, stage-1 byte-identical to `ed07bc5`; no separate runtime log yet |
 
 Across those commits the generator was re-run twice with identical output,
 both syntax-check variants passed, `git diff --check` stayed clean, and the
@@ -223,7 +256,7 @@ not a persistent kernel modification; the kernel must expose writable
 `kprobe_events` (confirmed on garnet, where `probe=1` was observed). The
 `allcand` path has only the earlier 2026-12-25 `606471e` KernelSU-Next log;
 `percan`, `classic`, hybrid scheduling, and `finit_module` userspace install
-remain unverified on-device at `7a989aa`/`aceb0e0`. All fail-closed paths
+remain unverified on-device at `7a989aa`/`b18a8e2`. All fail-closed paths
 abort before any unverified write.
 
 ## Verified results
