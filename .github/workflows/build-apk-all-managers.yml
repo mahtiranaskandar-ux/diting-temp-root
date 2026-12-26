@@ -19,6 +19,7 @@ on:
           - 'feat/support-garnet'
           - 'feat/timing-affinity-hardening'
           - 'feat/timing-no-81f7e1a'
+          - 'feat/trace-verified-reclaim-avc'
           - 'feat/ui-avc-mode'
           - 'feat/ui-run-params'
           - 'fix/avc-hybrid-fallback'
