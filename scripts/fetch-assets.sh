@@ -5,6 +5,8 @@
 #   assets/ko-syms-...txt             copied from ../ksu/
 #   assets/ksu-a12.ko                 KernelSU-Next LKM (GPL-3.0, not vendored)
 #   assets/libksud.so                 extracted from the KernelSU-Next manager APK
+#   assets/managers/<name>/kernelsu.ko  manager layout consumed by the app
+#   assets/manifest.json              manager list consumed by the app
 #
 # Nothing from KernelSU is committed to this repository.  The downloads are
 # pinned by SHA-256 and cached outside the tree.
@@ -84,6 +86,29 @@ unzip -p "$CACHE/$(basename "$APK_URL")" lib/arm64-v8a/libksud.so \
 need_sha "$ASSETS/libksud.so" "$LIBKSUD_SHA"
 chmod 755 "$ASSETS/libksud.so"
 
+# App asset layout: manifest.json + managers/<name>/kernelsu.ko.  The manager
+# APK itself is not bundled; libksud.so is extracted from the installed APK at
+# run time and its version must match our pinned manager release.
+rm -rf "$ASSETS/managers"
+mkdir -p "$ASSETS/managers/kernelsu-next"
+cp -f "$CACHE/$(basename "$KO_URL")" "$ASSETS/managers/kernelsu-next/kernelsu.ko"
+cat > "$ASSETS/manifest.json" <<EOF
+{
+  "default": "kernelsu-next",
+  "managers": [
+    {
+      "name": "kernelsu-next",
+      "display_name": "KernelSU-Next",
+      "package_name": "com.rifsxd.ksunext",
+      "version": "v$KSU_VERSION",
+      "ko_sha256": "$KO_SHA",
+      "libksud_sha256": "$LIBKSUD_SHA"
+    }
+  ]
+}
+EOF
+
 echo "[+] assets ready:"
 sha256sum "$ASSETS/exp" "$ASSETS/exp-ksu" "$ASSETS/ksu-a12.ko" \
-    "$ASSETS/ko-syms-5.10.246-diting.txt" "$ASSETS/libksud.so"
+    "$ASSETS/ko-syms-5.10.246-diting.txt" "$ASSETS/libksud.so" \
+    "$ASSETS/managers/kernelsu-next/kernelsu.ko" "$ASSETS/manifest.json"

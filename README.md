@@ -73,7 +73,7 @@ The rootserver and the KernelSU module both live only in RAM.
   `tracing_on`; `per_cpu/cpu0/trace_pipe_raw` readable; `/dev/uhid` present.
 - A settled boot. The runner requires `sys.boot_completed=1` and uptime ≥ 60 s,
   but 5–10 minutes after boot is the reliable window.
-- To build: Android NDK r29 for the tool; Android SDK 34 + JDK 21 for the app.
+- To build: Android NDK r29 for the tool; Android SDK 37.2 (build-tools 37.0.0) + JDK 21 for the Miuix/Compose app.
 
 ## Quick start — Android app
 
@@ -87,7 +87,8 @@ cd diting-temp-root
 
 export ANDROID_SDK=$HOME/Android/Sdk
 export ANDROID_NDK=$HOME/Android/Sdk/ndk/29.0.14206865
-sh app/build.sh                 # builds the tool and fetches KSU assets as needed
+sh scripts/fetch-assets.sh      # builds the tool and fetches KSU assets
+sh app/build.sh                 # Gradle :app:assembleDebug -> app/DitingTempRoot.apk
 adb -s "$SERIAL" install -r -t app/DitingTempRoot.apk
 ```
 

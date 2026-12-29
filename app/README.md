@@ -1,6 +1,6 @@
 # Diting/Garnet Root — Android app
 
-One-screen Android front end for the CVE-2026-99491 temporary-root tool on
+Android front end for the CVE-2026-99491 temporary-root tool on
 **diting** (Redmi K50 Ultra / 22081212C) and **garnet** (Redmi Note 13 Pro 5G /
 2312DRA50G). Everything runs through a **Shizuku server started over ADB**
 (i.e. as uid 2000 / `u:r:shell:s0`). Once Shizuku is running, no PC is needed
@@ -8,7 +8,8 @@ for the exploit itself.
 
 - Package: `com.kris.cve99491`
 - App label: **Diting/Garnet Root**
-- minSdk 26, target/compileSdk 34, Java only (no Gradle, no Kotlin)
+- minSdk 26, target/compileSdk 37 (minor API 2)
+- Miuix-style Jetpack Compose UI (Kotlin) with a settings/run-params screen
 - Memory-only: no boot/system/vendor/recovery writes, no AVB changes,
   nothing survives a reboot.
 
@@ -19,7 +20,7 @@ carries the built binaries and the KernelSU assets.
 
 Requirements:
 
-- Android SDK with `build-tools/34.0.0` and `platforms/android-34`
+- Android SDK with `build-tools/37.0.0` and `platforms/android-37.2`
 - JDK 21
 - Android NDK r29 (only needed when the tool binaries are not built yet)
 - `curl`, `unzip`
@@ -27,17 +28,19 @@ Requirements:
 ```sh
 export ANDROID_SDK=$HOME/Android/Sdk
 export ANDROID_NDK=$HOME/Android/Sdk/ndk/29.0.14206865   # your r29 path
+sh ../scripts/fetch-assets.sh   # once, or when assets/manifest.json is missing
 sh build.sh
 ```
 
-`build.sh` verifies the pinned KernelSU assets and downloads the Shizuku
-13.1.5 AARs and R8 9.6.1 from Maven. If `assets/` is incomplete it runs
-[`../scripts/fetch-assets.sh`](../scripts/fetch-assets.sh), which builds
-`exp`/`exp-ksu` with the NDK and fetches the pinned KernelSU-Next v3.4.2 LKM and
-manager APK. It also embeds the current git commit (`HEAD`, first 12 hex
-digits) in the APK; the app prints it as the first log line,
-`[*] App commit: <commit>`. Output: `DitingTempRoot.apk`, signed with the
-generated debug keystore.
+`build.sh` runs the Gradle wrapper (`./gradlew :app:assembleDebug`) and copies
+the APK to `app/DitingTempRoot.apk`. Generated assets live under `app/assets/`
+(ignored by git) and are prepared by
+[`../scripts/fetch-assets.sh`](../scripts/fetch-assets.sh) for the pinned
+KernelSU-Next v3.4.2 release (or bundled from `manager-update` in CI) and by
+`tool/build.sh` for `exp`/`exp-ksu`. Gradle also embeds the current git commit
+(`HEAD`, first 12 hex digits) in the APK; the app prints it as the first log
+line, `[*] App commit: <commit>`. Output: `DitingTempRoot.apk`, signed with a
+debug keystore.
 
 ## Install
 
@@ -46,8 +49,8 @@ SERIAL=<your-device-serial>
 adb -s "$SERIAL" install -r -t DitingTempRoot.apk
 ```
 
-Each clean build generates a debug keystore, so an APK built on another
-machine has a different signature. If Android reports
+Debug builds use the standard local debug keystore (CI builds generate a fresh
+one), so an APK built on another machine can have a different signature. If Android reports
 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, uninstall the old package first
 (`adb uninstall com.kris.cve99491`); the Shizuku permission then has to be
 granted again, and the Shizuku server restarted so it re-reads the new UID.
@@ -101,25 +104,29 @@ one tap.
 
 ## Use
 
-1. Launch **Diting/Garnet Root**. The status box shows the binder, permission,
-   server uid, API version and SELinux context.
+1. Launch **Diting/Garnet Root**. The status card shows the Shizuku binder,
+   permission, server uid, API version and SELinux context; the manager card
+   lets you pick and refresh the bundled root manager.
 2. Tap **Check**. It runs `id`, `id -Z`, `getenforce`, uptime, boot_id,
    `ro.product.device`, `/proc/modules`, and probes tracefs and `/dev/uhid`.
    Preflight accepts `diting` or `garnet` and rejects any other product.
-3. Wait **5–10 minutes after boot** (the app requires uptime ≥ 60 s; a
+3. Open **Run params & settings** to review or edit CPU spec, spray/spread,
+   patch delay, AVC mode/rounds/tries/hybrid schedule, and ksud mode. Every
+   setting is persisted across restarts.
+4. Wait **5–10 minutes after boot** (the app requires uptime ≥ 60 s; a
    2026-12-25 run succeeded at 127 s, but an earlier ~90 s attempt panicked, so
    waiting longer is safer), then tap **Root + KernelSU** and confirm
    **Run once**.
-4. The app pushes the assets and runs `exp-ksu` with the stored Run params
+5. The app pushes the assets and runs `exp-ksu` with the stored Run params
    (CPU, spray/spread, patch delay, AVC mode/schedule, attempts, ksud mode,
    and `--syms /data/local/tmp/ko-syms-5.10.246-diting.txt`), then checks
    `boot_id`, `getenforce`, `/proc/modules`, `su -c id` and
    `su -c getenforce`. It prints **SUCCESS** only if the module is live, `su`
    returns uid 0, and SELinux is Enforcing.
-5. **Run root cmd** sends one command to the live in-process rootserver.
-6. **Quit rootserver** stops the server; the KernelSU module and `su` stay
+6. **Run root cmd** sends one command to the live in-process rootserver.
+7. **Quit rootserver** stops the server; the KernelSU module and `su` stay
    live until reboot.
-7. **Root (non-KSU)** runs the same chain with `assets/exp` and proves root
+8. **Root (non-KSU)** runs the same chain with `assets/exp` and proves root
    through the in-process server, without loading KernelSU.
 
 ## Limits

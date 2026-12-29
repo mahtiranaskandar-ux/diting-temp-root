@@ -1,4 +1,7 @@
 # build outputs
+build/
+.gradle/
+.kotlin/
 tool/build/
 tool/logs/
 logs/
@@ -17,6 +20,7 @@ ksu/lkm-*.ko
 
 # local toolchains
 toolchain/
+local.properties
 
 # editor / OS noise
 *.swp

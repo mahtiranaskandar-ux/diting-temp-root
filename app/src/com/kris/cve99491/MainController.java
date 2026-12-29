@@ -1,28 +1,10 @@
 package com.kris.cve99491;
 
-import android.app.Activity;
-import android.app.AlertDialog;
-import android.content.ClipData;
-import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
-import android.graphics.Color;
-import android.graphics.Typeface;
-import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.text.InputType;
-import android.util.TypedValue;
-import android.view.View;
-import android.widget.AdapterView;
-import android.view.ViewGroup;
-import android.view.WindowManager;
-import android.widget.Button;
-import android.widget.EditText;
-import android.widget.LinearLayout;
-import android.widget.ScrollView;
-import android.widget.TextView;
-import android.widget.Toast;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -37,20 +19,58 @@ import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-import android.widget.Spinner;
-import android.widget.ArrayAdapter;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import rikka.shizuku.Shizuku;
 
 /**
- * Single-screen front end for the CVE-2026-99491 diting temporary-root tool.
+ * Non-UI controller for the CVE-2026-99491 diting/garnet temporary-root app.
  *
- * <p>All device commands run through Shizuku started over ADB, i.e. as
- * uid 2000 / u:r:shell:s0. The exploit binaries are the already verified
- * binaries built by tool/build.sh and are carried as APK assets.
+ * <p>All Shizuku, exploit, asset, manager and preference logic lives here so
+ * the Miuix Compose front end can present the same commands and persisted
+ * settings without changing the runner contract.
  */
-public class MainActivity extends Activity {
+public final class MainController {
+
+    public interface Listener {
+        void onLogChanged(String log);
+        void onStatusChanged(String status);
+        void onBusyChanged(boolean busy);
+        void onToast(String message);
+        void onManagersChanged(List<ManagerOption> managers, int selectedIndex);
+    }
+
+    public static final class ManagerOption {
+        public final String name;
+        public final String displayName;
+        public final String packageName;
+        public final String version;
+        public final boolean installed;
+        public final String label;
+
+        ManagerOption(String name, String displayName, String packageName,
+                String version, boolean installed) {
+            this.name = name;
+            this.displayName = displayName;
+            this.packageName = packageName;
+            this.version = version;
+            this.installed = installed;
+            this.label = displayName + " (" + name + ")"
+                    + (installed ? " [installed]" : " [NOT installed]");
+        }
+    }
+
+    public static final class RunParams {
+        public String cpu;
+        public String spray;
+        public String spread;
+        public String patchDelay;
+        public String avcMode;
+        public String avcSched;
+        public String avcRounds;
+        public String avcTries;
+        public String ksudMode;
+    }
 
     private static final String WORK = "/data/local/tmp/cve99491app";
     private static final String PROOF_OUT = "/data/local/tmp/cve99491.out";
@@ -83,19 +103,6 @@ public class MainActivity extends Activity {
             + "done; "
             + "if [ -e /dev/uhid ]; then echo 'uhid=yes'; else echo 'uhid=no'; fi";
 
-    private TextView statusView;
-    private TextView logView;
-    private ScrollView logScroll;
-    private Button checkBtn;
-    private Button rootBtn;
-    private Button ksuBtn;
-    private Spinner managerSpinner;
-    private String selectedManager = null;
-    private Button cmdBtn;
-    private Button quitBtn;
-    private Button grantBtn;
-    private Button copyBtn;
-
     // User-configurable run params (persisted in SharedPreferences)
     private static final String PREFS = "diting_prefs";
     private static final String K_CPU = "cpu_spec";
@@ -118,22 +125,27 @@ public class MainActivity extends Activity {
     private static final String DEF_SPRAY = "16384";
     private static final String DEF_SPREAD = "1200";
 
+    private final Context context;
+    private final Listener listener;
     private final StringBuilder log = new StringBuilder();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private volatile boolean busy;
     private boolean permissionRequestedThisSession;
     private String lastProofDump = "";
+    private volatile String selectedManager = null;
+    private List<ManagerOption> managerOptions = new ArrayList<>();
 
-    // ------------------------------------------------------------------ UI
+    public MainController(Context context, Listener listener) {
+        this.context = context;
+        this.listener = listener;
+    }
 
-    @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        buildUi();
+    // ------------------------------------------------------------------ lifecycle
+
+    public void start() {
         append("[*] App commit: " + BuildInfo.COMMIT);
-        setupManagerSpinner();
+        refreshManagers();
 
         Shizuku.addBinderReceivedListenerSticky(new Shizuku.OnBinderReceivedListener() {
             @Override
@@ -164,199 +176,16 @@ public class MainActivity extends Activity {
         refreshStatus();
     }
 
-    @Override
-    protected void onDestroy() {
+    public void destroy() {
         worker.shutdownNow();
-        super.onDestroy();
     }
 
-    private int dp(int v) {
-        return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v,
-                getResources().getDisplayMetrics());
-    }
-
-    private void buildUi() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(10), dp(8), dp(10), dp(6));
-        root.setBackgroundColor(Color.WHITE);
-        root.setKeepScreenOn(true);
-
-        TextView title = new TextView(this);
-        title.setText("Diting/Garnet Root");
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setTextColor(Color.rgb(20, 20, 20));
-        root.addView(title);
-
-        TextView subtitle = new TextView(this);
-        subtitle.setText("CVE-2026-99491 - memory-only root via Shizuku ADB shell (uid 2000). "
-                + "diting / garnet only.\n\n点击 Root + KernelSU 按钮后点击 RUN ONCE 即可。");
-        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        subtitle.setTextColor(Color.rgb(120, 30, 30));
-        subtitle.setPadding(0, dp(2), 0, dp(6));
-        root.addView(subtitle);
-
-        statusView = new TextView(this);
-        statusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        statusView.setTypeface(Typeface.MONOSPACE);
-        statusView.setTextIsSelectable(true);
-        statusView.setBackgroundColor(Color.rgb(255, 249, 219));
-        statusView.setPadding(dp(6), dp(5), dp(6), dp(5));
-        root.addView(statusView, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        // --- manager selector row ---
-        LinearLayout mgrRow = new LinearLayout(this);
-        mgrRow.setOrientation(LinearLayout.HORIZONTAL);
-        mgrRow.setPadding(0, dp(4), 0, dp(4));
-        TextView mgrLabel = new TextView(this);
-        mgrLabel.setText("Manager: ");
-        mgrLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        mgrRow.addView(mgrLabel);
-        managerSpinner = new Spinner(this);
-        managerSpinner.setLayoutParams(new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        mgrRow.addView(managerSpinner);
-        Button mgrRefresh = new Button(this);
-        mgrRefresh.setText("\u21bb");
-        mgrRefresh.setAllCaps(false);
-        mgrRefresh.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        mgrRefresh.setMinimumHeight(0);
-        mgrRefresh.setMinimumWidth(dp(48));
-        mgrRefresh.setPadding(dp(8), 0, dp(8), 0);
-        mgrRefresh.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { setupManagerSpinner(); }
-        });
-        mgrRow.addView(mgrRefresh);
-        root.addView(mgrRow);
-
-        checkBtn = makeButton("Check");
-        rootBtn = makeButton("Root (non-KSU)");
-        ksuBtn = makeButton("Root + KernelSU");
-        cmdBtn = makeButton("Run root cmd");
-        quitBtn = makeButton("Quit rootserver");
-        grantBtn = makeButton("Grant Shizuku");
-        copyBtn = makeButton("Copy log");
-
-        root.addView(buttonRow(checkBtn, rootBtn));
-        root.addView(buttonRow(ksuBtn, cmdBtn));
-        root.addView(buttonRow(quitBtn, grantBtn));
-        LinearLayout lastRow = buttonRow(copyBtn, makeButton("Clear log"));
-        final Button clearBtn = (Button) lastRow.getChildAt(1);
-        root.addView(lastRow);
-
-        checkBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                runInBackground("Check", new Runnable() {
-                    @Override
-                    public void run() {
-                        doCheck();
-                    }
-                });
-            }
-        });
-        rootBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                confirmRoot(false);
-            }
-        });
-        ksuBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                confirmRoot(true);
-            }
-        });
-        cmdBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                showCommandDialog();
-            }
-        });
-        quitBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                runInBackground("quitroot", new Runnable() {
-                    @Override
-                    public void run() {
-                        sendQuit();
-                    }
-                });
-            }
-        });
-        grantBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                requestShizukuPermission();
-            }
-        });
-        copyBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-                if (cm != null) {
-                    cm.setPrimaryClip(ClipData.newPlainText("diting-root-log", log.toString()));
-                    toast("Log copied");
-                }
-            }
-        });
-        clearBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                log.setLength(0);
-                logView.setText("");
-            }
-        });
-
-        TextView logTitle = new TextView(this);
-        logTitle.setText("Log");
-        logTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        logTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        logTitle.setPadding(0, dp(8), 0, dp(2));
-        root.addView(logTitle);
-
-        logView = new TextView(this);
-        logView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
-        logView.setTypeface(Typeface.MONOSPACE);
-        logView.setTextColor(Color.rgb(20, 20, 20));
-        logView.setTextIsSelectable(true);
-        logView.setPadding(dp(6), dp(4), dp(6), dp(4));
-
-        logScroll = new ScrollView(this);
-        logScroll.setBackgroundColor(Color.rgb(245, 245, 245));
-        logScroll.addView(logView, new ScrollView.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        LinearLayout.LayoutParams logLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        root.addView(logScroll, logLp);
-
-        setContentView(root);
-    }
-
-    private Button makeButton(String text) {
-        Button b = new Button(this);
-        b.setText(text);
-        b.setAllCaps(false);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        b.setMinHeight(0);
-        b.setMinimumHeight(dp(44));
-        return b;
-    }
-
-    private LinearLayout buttonRow(Button a, Button b) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        lp.setMargins(dp(2), dp(2), dp(2), dp(2));
-        row.addView(a, lp);
-        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        lp2.setMargins(dp(2), dp(2), dp(2), dp(2));
-        row.addView(b, lp2);
-        return row;
+    private void runOnMain(Runnable r) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            r.run();
+        } else {
+            main.post(r);
+        }
     }
 
     // -------------------------------------------------------------- logging
@@ -369,13 +198,7 @@ public class MainActivity extends Activity {
                     log.delete(0, 100_000);
                 }
                 log.append(line).append('\n');
-                logView.setText(log.toString());
-                logScroll.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        logScroll.fullScroll(View.FOCUS_DOWN);
-                    }
-                });
+                if (listener != null) listener.onLogChanged(log.toString());
             }
         });
     }
@@ -384,18 +207,32 @@ public class MainActivity extends Activity {
         main.post(new Runnable() {
             @Override
             public void run() {
-                Toast.makeText(MainActivity.this, s, Toast.LENGTH_SHORT).show();
+                if (listener != null) listener.onToast(s);
             }
         });
     }
 
-    private void runInBackground(final String label, final Runnable task) {
+    public String getLogText() {
+        return log.toString();
+    }
+
+    public void clearLog() {
+        runOnMain(new Runnable() {
+            @Override
+            public void run() {
+                log.setLength(0);
+                if (listener != null) listener.onLogChanged("");
+            }
+        });
+    }
+
+    public void runInBackground(final String label, final Runnable task) {
         if (busy) {
             toast("A task is already running");
             return;
         }
         busy = true;
-        setActionButtonsEnabled(false);
+        if (listener != null) listener.onBusyChanged(true);
         worker.execute(new Runnable() {
             @Override
             public void run() {
@@ -408,7 +245,7 @@ public class MainActivity extends Activity {
                         @Override
                         public void run() {
                             busy = false;
-                            setActionButtonsEnabled(true);
+                            if (listener != null) listener.onBusyChanged(false);
                             refreshStatus();
                         }
                     });
@@ -417,12 +254,31 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void setActionButtonsEnabled(boolean enabled) {
-        checkBtn.setEnabled(enabled);
-        rootBtn.setEnabled(enabled);
-        ksuBtn.setEnabled(enabled);
-        cmdBtn.setEnabled(enabled);
-        quitBtn.setEnabled(enabled);
+    public void startCheck() {
+        runInBackground("Check", new Runnable() {
+            @Override
+            public void run() {
+                doCheck();
+            }
+        });
+    }
+
+    public void startRoot(final boolean ksu) {
+        runInBackground(ksu ? "ksu" : "root", new Runnable() {
+            @Override
+            public void run() {
+                doRoot(ksu);
+            }
+        });
+    }
+
+    public void startQuit() {
+        runInBackground("quitroot", new Runnable() {
+            @Override
+            public void run() {
+                sendQuit();
+            }
+        });
     }
 
     // ------------------------------------------------------------- status
@@ -436,33 +292,38 @@ public class MainActivity extends Activity {
             sb.append("Start it over ADB after every reboot:\n");
             sb.append("  adb shell <manager-apk>/lib/arm64/libshizuku.so\n");
             sb.append("(see README for the exact command)\n");
-            statusView.setText(sb.toString());
-            return;
-        }
-        sb.append("Shizuku: binder OK\n");
-        int perm = -1;
-        try {
-            perm = Shizuku.checkSelfPermission();
-        } catch (Throwable t) {
-            sb.append("  client not attached: ").append(t).append('\n');
-            sb.append("  close and reopen this app after starting Shizuku\n");
-        }
-        if (perm == PackageManager.PERMISSION_GRANTED) {
-            sb.append("  permission: GRANTED\n");
+        } else {
+            sb.append("Shizuku: binder OK\n");
+            int perm = -1;
             try {
-                sb.append("  server uid=").append(Shizuku.getUid())
-                        .append(" api=").append(Shizuku.getVersion())
-                        .append(" selinux=").append(Shizuku.getSELinuxContext()).append('\n');
+                perm = Shizuku.checkSelfPermission();
             } catch (Throwable t) {
-                sb.append("  server query failed: ").append(t).append('\n');
+                sb.append("  client not attached: ").append(t).append('\n');
+                sb.append("  close and reopen this app after starting Shizuku\n");
             }
-        } else if (perm == PackageManager.PERMISSION_DENIED) {
-            sb.append("  permission: NOT GRANTED (tap Grant Shizuku)\n");
+            if (perm == PackageManager.PERMISSION_GRANTED) {
+                sb.append("  permission: GRANTED\n");
+                try {
+                    sb.append("  server uid=").append(Shizuku.getUid())
+                            .append(" api=").append(Shizuku.getVersion())
+                            .append(" selinux=").append(Shizuku.getSELinuxContext()).append('\n');
+                } catch (Throwable t) {
+                    sb.append("  server query failed: ").append(t).append('\n');
+                }
+            } else if (perm == PackageManager.PERMISSION_DENIED) {
+                sb.append("  permission: NOT GRANTED (tap Grant Shizuku)\n");
+            }
         }
-        statusView.setText(sb.toString());
+        final String status = sb.toString();
+        runOnMain(new Runnable() {
+            @Override
+            public void run() {
+                if (listener != null) listener.onStatusChanged(status);
+            }
+        });
     }
 
-    private void requestShizukuPermission() {
+    public void requestShizukuPermission() {
         if (!ShizukuShell.binderAlive()) {
             toast("Start Shizuku over ADB first");
             append("[!] Shizuku is not running. Start it over ADB, then reopen this app.");
@@ -701,11 +562,45 @@ public class MainActivity extends Activity {
     // --------------------------------------------------------------- root flows
 
     private String getPref(String k, String def) {
-        return getSharedPreferences(PREFS, MODE_PRIVATE).getString(k, def);
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(k, def);
     }
 
     private void setPref(String k, String v) {
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(k, v).apply();
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(k, v).apply();
+    }
+
+    public RunParams loadRunParams() {
+        RunParams p = new RunParams();
+        p.cpu = getPref(K_CPU, DEF_CPU);
+        p.spray = getPref(K_SPRAY, DEF_SPRAY);
+        p.spread = getPref(K_SPREAD, DEF_SPREAD);
+        p.patchDelay = getPref(K_PATCH_DELAY, DEF_PATCH_DELAY);
+        p.avcMode = getPref(K_AVC_MODE, DEF_AVC_MODE);
+        p.avcSched = getPref(K_AVC_SCHED, DEF_AVC_SCHED);
+        p.avcRounds = getPref(K_AVC_ROUNDS,
+                getPref(K_ATTEMPTS_LEGACY, DEF_AVC_ROUNDS));
+        p.avcTries = getPref(K_AVC_TRIES, DEF_AVC_TRIES);
+        p.ksudMode = getPref(K_KSUD_MODE, DEF_KSUD_MODE);
+        return p;
+    }
+
+    /** Validate and persist the same keys the old Run params dialog saved. */
+    public String saveRunParams(RunParams p) {
+        if (p == null) return "Invalid run params.";
+        String err = validateRunParams(p.cpu, p.spray, p.spread, p.patchDelay,
+                p.avcMode, p.avcSched, p.avcRounds, p.avcTries, p.ksudMode);
+        if (err != null) return err;
+        setPref(K_CPU, p.cpu);
+        setPref(K_SPRAY, p.spray);
+        setPref(K_SPREAD, p.spread);
+        setPref(K_PATCH_DELAY, p.patchDelay);
+        setPref(K_AVC_MODE, p.avcMode);
+        setPref(K_AVC_SCHED, p.avcSched);
+        setPref(K_ATTEMPTS_LEGACY, p.avcRounds);
+        setPref(K_AVC_ROUNDS, p.avcRounds);
+        setPref(K_AVC_TRIES, p.avcTries);
+        setPref(K_KSUD_MODE, p.ksudMode);
+        return null;
     }
 
     private static boolean isNumericInRange(String s, long min, long max) {
@@ -800,393 +695,6 @@ public class MainActivity extends Activity {
         return null;
     }
 
-    private void promptRunParams(final Runnable onGo) {
-        LinearLayout lay = new LinearLayout(this);
-        lay.setOrientation(LinearLayout.VERTICAL);
-        lay.setPadding(40, 20, 40, 20);
-
-        final String[] cpuOpts = {"0", "0-7", "4-7", "0-1", "2-3", "Custom..."};
-        final String[] sprayOpts = {
-                "8192 / 600", "12288 / 900", "16384 / 1200", "Custom..."
-        };
-
-        // --- CPU ---
-        TextView lCpu = new TextView(this);
-        lCpu.setText("CPU spec");
-        lay.addView(lCpu);
-        final Spinner spCpu = new Spinner(this);
-        spCpu.setAdapter(new ArrayAdapter<>(this,
-                android.R.layout.simple_spinner_dropdown_item, cpuOpts));
-        lay.addView(spCpu);
-        final EditText eCpu = new EditText(this);
-        eCpu.setHint("custom CPU (e.g. 0,2 or 0-7)");
-        eCpu.setVisibility(android.view.View.GONE);
-        lay.addView(eCpu);
-
-        String curCpu = getPref(K_CPU, DEF_CPU);
-        boolean cpuFound = false;
-        for (int i = 0; i < cpuOpts.length - 1; i++)
-            if (cpuOpts[i].equals(curCpu)) { spCpu.setSelection(i); cpuFound = true; break; }
-        if (!cpuFound) {
-            spCpu.setSelection(cpuOpts.length - 1);
-            eCpu.setText(curCpu);
-            eCpu.setVisibility(android.view.View.VISIBLE);
-        }
-        spCpu.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(AdapterView<?> p, android.view.View v, int pos, long id) {
-                eCpu.setVisibility(pos == cpuOpts.length - 1
-                        ? android.view.View.VISIBLE : android.view.View.GONE);
-            }
-            @Override public void onNothingSelected(AdapterView<?> p) {}
-        });
-
-        // --- Spray / Spread ---
-        TextView lSpray = new TextView(this);
-        lSpray.setText("Spray / Spread");
-        lay.addView(lSpray);
-        final Spinner spSpray = new Spinner(this);
-        spSpray.setAdapter(new ArrayAdapter<>(this,
-                android.R.layout.simple_spinner_dropdown_item, sprayOpts));
-        lay.addView(spSpray);
-        final EditText eSpray = new EditText(this);
-        eSpray.setHint("custom spray / spread (e.g. 4096 / 300)");
-        eSpray.setVisibility(android.view.View.GONE);
-        lay.addView(eSpray);
-
-        String curPair = getPref(K_SPRAY, DEF_SPRAY) + " / " + getPref(K_SPREAD, DEF_SPREAD);
-        boolean sprayFound = false;
-        for (int i = 0; i < sprayOpts.length - 1; i++)
-            if (sprayOpts[i].equals(curPair)) { spSpray.setSelection(i); sprayFound = true; break; }
-        if (!sprayFound) {
-            spSpray.setSelection(sprayOpts.length - 1);
-            eSpray.setText(curPair);
-            eSpray.setVisibility(android.view.View.VISIBLE);
-        }
-        spSpray.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(AdapterView<?> p, android.view.View v, int pos, long id) {
-                eSpray.setVisibility(pos == sprayOpts.length - 1
-                        ? android.view.View.VISIBLE : android.view.View.GONE);
-            }
-            @Override public void onNothingSelected(AdapterView<?> p) {}
-        });
-
-        // --- Patch delay ---
-        TextView lDelay = new TextView(this);
-        lDelay.setText("Patch delay (ms)");
-        lay.addView(lDelay);
-        final String[] delayOpts = {"0", "5", "10", "20", "30", "50", "100", "Custom..."};
-        final Spinner spDelay = new Spinner(this);
-        spDelay.setAdapter(new ArrayAdapter<>(this,
-                android.R.layout.simple_spinner_dropdown_item, delayOpts));
-        lay.addView(spDelay);
-        final EditText eDelay = new EditText(this);
-        eDelay.setHint("custom delay ms (0..500)");
-        eDelay.setVisibility(android.view.View.GONE);
-        lay.addView(eDelay);
-        TextView nDelay = new TextView(this);
-        nDelay.setText("Extra wait after spray drain (0..500); "
-                + "direct_uaf_write already waits briefly after the trigger.");
-        lay.addView(nDelay);
-
-        String curDelay = getPref(K_PATCH_DELAY, DEF_PATCH_DELAY);
-        boolean delayFound = false;
-        for (int i = 0; i < delayOpts.length - 1; i++)
-            if (delayOpts[i].equals(curDelay)) { spDelay.setSelection(i); delayFound = true; break; }
-        if (!delayFound) {
-            spDelay.setSelection(delayOpts.length - 1);
-            eDelay.setText(curDelay);
-            eDelay.setVisibility(android.view.View.VISIBLE);
-        }
-        spDelay.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(AdapterView<?> p, android.view.View v, int pos, long id) {
-                eDelay.setVisibility(pos == delayOpts.length - 1
-                        ? android.view.View.VISIBLE : android.view.View.GONE);
-            }
-            @Override public void onNothingSelected(AdapterView<?> p) {}
-        });
-
-        // --- AVC mode ---
-        TextView lAvc = new TextView(this);
-        lAvc.setText("AVC mode");
-        lay.addView(lAvc);
-        final String[] avcOpts = {"newest", "allcand", "percan", "classic"};
-        final Spinner spAvc = new Spinner(this);
-        spAvc.setAdapter(new ArrayAdapter<>(this,
-                android.R.layout.simple_spinner_dropdown_item, avcOpts));
-        lay.addView(spAvc);
-        String curAvc = getPref(K_AVC_MODE, DEF_AVC_MODE);
-        for (int i = 0; i < avcOpts.length; i++)
-            if (avcOpts[i].equals(curAvc)) { spAvc.setSelection(i); break; }
-
-        // --- AVC hybrid schedule (structured: stages x [mode, rounds, delay]) ---
-        TextView lSched = new TextView(this);
-        lSched.setText("AVC hybrid (advanced; keep Off for normal newest)");
-        lay.addView(lSched);
-        final String[] hybStageOpts = {"Off", "2", "3", "4"};
-        final Spinner spHybStages = new Spinner(this);
-        spHybStages.setAdapter(new ArrayAdapter<>(this,
-                android.R.layout.simple_spinner_dropdown_item, hybStageOpts));
-        lay.addView(spHybStages);
-
-        final String[] hybModeOpts = {"newest", "allcand", "percan", "classic"};
-        final Spinner[] hMode = new Spinner[4];
-        final EditText[] hRounds = new EditText[4];
-        final EditText[] hDelay = new EditText[4];
-        final LinearLayout[] hRow = new LinearLayout[4];
-        for (int hi = 0; hi < 4; hi++) {
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            Spinner sm = new Spinner(this);
-            sm.setAdapter(new ArrayAdapter<>(this,
-                    android.R.layout.simple_spinner_dropdown_item, hybModeOpts));
-            EditText er = new EditText(this);
-            er.setHint("rounds");
-            er.setInputType(InputType.TYPE_CLASS_NUMBER);
-            er.setText("2");
-            EditText ed = new EditText(this);
-            ed.setHint("delay ms (0..500)");
-            ed.setInputType(InputType.TYPE_CLASS_NUMBER);
-            ed.setText("30");
-            row.addView(sm);
-            row.addView(er);
-            row.addView(ed);
-            row.setVisibility(android.view.View.GONE);
-            lay.addView(row);
-            hMode[hi] = sm;
-            hRounds[hi] = er;
-            hDelay[hi] = ed;
-            hRow[hi] = row;
-        }
-
-        // استرجاع القيمة المحفوظة "mode:count:delay,..." وملء الصفوف
-        String savedSched = getPref(K_AVC_SCHED, DEF_AVC_SCHED);
-        int savedStages = 0;
-        if (savedSched != null && !savedSched.trim().isEmpty()) {
-            String[] parts = savedSched.split(",");
-            for (int hi = 0; hi < parts.length && hi < 4; hi++) {
-                String[] toks = parts[hi].split(":");
-                String m = toks.length > 0 ? toks[0].trim() : "newest";
-                String r = toks.length > 1 ? toks[1].trim() : "2";
-                String d = toks.length > 2 ? toks[2].trim() : "30";
-                int mi = 0;
-                for (int k = 0; k < hybModeOpts.length; k++)
-                    if (hybModeOpts[k].equals(m)) { mi = k; break; }
-                hMode[hi].setSelection(mi);
-                hRounds[hi].setText(r.isEmpty() ? "2" : r);
-                hDelay[hi].setText(d.isEmpty() ? "30" : d);
-                hRow[hi].setVisibility(android.view.View.VISIBLE);
-                savedStages = hi + 1;
-            }
-        }
-        int initStageIdx = (savedStages >= 2 && savedStages <= 4) ? savedStages - 1 : 0;
-        spHybStages.setSelection(initStageIdx);
-        spHybStages.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(AdapterView<?> p, android.view.View v, int pos, long id) {
-                int n = (pos == 0) ? 0 : pos + 1; // 0=Off, 1→2, 2→3, 3→4
-                for (int hi = 0; hi < 4; hi++)
-                    hRow[hi].setVisibility(hi < n
-                            ? android.view.View.VISIBLE : android.view.View.GONE);
-            }
-            @Override public void onNothingSelected(AdapterView<?> p) {}
-        });
-
-        // --- AVC rounds (standalone/normal mode) ---
-        TextView lAtt = new TextView(this);
-        lAtt.setText("AVC rounds (normal mode: fresh trigger each round, 1..16; "
-                + "hybrid schedule defines its own rounds)");
-        lay.addView(lAtt);
-        final String[] attOpts = {"1", "2", "3", "4", "Custom..."};
-        final Spinner spAtt = new Spinner(this);
-        spAtt.setAdapter(new ArrayAdapter<>(this,
-                android.R.layout.simple_spinner_dropdown_item, attOpts));
-        lay.addView(spAtt);
-        final EditText eAtt = new EditText(this);
-        eAtt.setHint("custom AVC rounds (1..16)");
-        eAtt.setInputType(InputType.TYPE_CLASS_NUMBER);
-        eAtt.setVisibility(android.view.View.GONE);
-        lay.addView(eAtt);
-        String curAtt = getPref(K_AVC_ROUNDS,
-                getPref(K_ATTEMPTS_LEGACY, DEF_AVC_ROUNDS));
-        boolean attFound = false;
-        for (int i = 0; i < attOpts.length - 1; i++)
-            if (attOpts[i].equals(curAtt)) { spAtt.setSelection(i); attFound = true; break; }
-        if (!attFound) {
-            spAtt.setSelection(attOpts.length - 1);
-            eAtt.setText(curAtt);
-            eAtt.setVisibility(android.view.View.VISIBLE);
-        }
-        spAtt.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(AdapterView<?> p, android.view.View v, int pos, long id) {
-                eAtt.setVisibility(pos == attOpts.length - 1
-                        ? android.view.View.VISIBLE : android.view.View.GONE);
-            }
-            @Override public void onNothingSelected(AdapterView<?> p) {}
-        });
-
-        // --- AVC tries per candidate/stage ---
-        TextView lTries = new TextView(this);
-        lTries.setText("AVC tries per candidate/stage "
-                + "(Auto: newest 4, percan 2, hybrid 1; 1..16 overrides both modes)");
-        lay.addView(lTries);
-        final String[] triesOpts = {"Auto", "1", "2", "3", "4", "Custom..."};
-        final String[] triesVals = {"0", "1", "2", "3", "4"};
-        final Spinner spTries = new Spinner(this);
-        spTries.setAdapter(new ArrayAdapter<>(this,
-                android.R.layout.simple_spinner_dropdown_item, triesOpts));
-        lay.addView(spTries);
-        final EditText eTries = new EditText(this);
-        eTries.setHint("custom AVC tries (1..16)");
-        eTries.setInputType(InputType.TYPE_CLASS_NUMBER);
-        eTries.setVisibility(android.view.View.GONE);
-        lay.addView(eTries);
-        String curTries = getPref(K_AVC_TRIES, DEF_AVC_TRIES);
-        boolean triesFound = false;
-        for (int i = 0; i < triesVals.length; i++)
-            if (triesVals[i].equals(curTries)) { spTries.setSelection(i); triesFound = true; break; }
-        if (!triesFound) {
-            spTries.setSelection(triesOpts.length - 1);
-            eTries.setText(curTries);
-            eTries.setVisibility(android.view.View.VISIBLE);
-        }
-        spTries.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(AdapterView<?> p, android.view.View v, int pos, long id) {
-                eTries.setVisibility(pos == triesOpts.length - 1
-                        ? android.view.View.VISIBLE : android.view.View.GONE);
-            }
-            @Override public void onNothingSelected(AdapterView<?> p) {}
-        });
-
-        // --- ksud mode ---
-        TextView lKsud = new TextView(this);
-        lKsud.setText("ksud mode");
-        lay.addView(lKsud);
-        final String[] ksudOpts = {"finit_module", "late-load"};
-        final Spinner spKsud = new Spinner(this);
-        spKsud.setAdapter(new ArrayAdapter<>(this,
-                android.R.layout.simple_spinner_dropdown_item, ksudOpts));
-        lay.addView(spKsud);
-        String curKsud = getPref(K_KSUD_MODE, DEF_KSUD_MODE);
-        for (int i = 0; i < ksudOpts.length; i++)
-            if (ksudOpts[i].equals(curKsud)) { spKsud.setSelection(i); break; }
-
-        new AlertDialog.Builder(this)
-            .setTitle("Run params")
-            .setView(lay)
-            .setPositiveButton("Run", (d, w) -> {
-                String cpu;
-                if (spCpu.getSelectedItemPosition() == cpuOpts.length - 1) {
-                    cpu = eCpu.getText().toString().trim();
-                    if (cpu.isEmpty()) cpu = DEF_CPU;
-                } else {
-                    cpu = ((String) spCpu.getSelectedItem()).trim();
-                }
-
-                String spray, spread;
-                if (spSpray.getSelectedItemPosition() == sprayOpts.length - 1) {
-                    String custom = eSpray.getText().toString().trim();
-                    String[] parts = custom.split("/", -1);
-                    if (parts.length == 2) {
-                        spray = parts[0].trim();
-                        spread = parts[1].trim();
-                    } else {
-                        spray = DEF_SPRAY;
-                        spread = DEF_SPREAD;
-                    }
-                } else {
-                    String pair = (String) spSpray.getSelectedItem();
-                    String[] parts = pair.split("/", -1);
-                    spray = parts[0].trim();
-                    spread = parts[1].trim();
-                }
-                String delay;
-                if (spDelay.getSelectedItemPosition() == delayOpts.length - 1) {
-                    delay = eDelay.getText().toString().trim();
-                    if (delay.isEmpty()) delay = DEF_PATCH_DELAY;
-                } else {
-                    delay = ((String) spDelay.getSelectedItem()).trim();
-                }
-                String avcMode = (String) spAvc.getSelectedItem();
-                int hPos = spHybStages.getSelectedItemPosition();
-                int hStages = (hPos == 0) ? 0 : hPos + 1;
-                StringBuilder hb = new StringBuilder();
-                if (hStages > 0) {
-                    for (int hi = 0; hi < hStages; hi++) {
-                        String hm = (String) hMode[hi].getSelectedItem();
-                        String hr = hRounds[hi].getText().toString().trim();
-                        String hd = hDelay[hi].getText().toString().trim();
-                        if (hr.isEmpty()) hr = "2";
-                        if (hd.isEmpty()) hd = "30";
-                        if (hb.length() > 0) hb.append(',');
-                        hb.append(hm).append(':').append(hr).append(':').append(hd);
-                    }
-                }
-                String sched = hb.toString();
-                String avcRounds;
-                if (spAtt.getSelectedItemPosition() == attOpts.length - 1) {
-                    avcRounds = eAtt.getText().toString().trim();
-                    if (avcRounds.isEmpty()) avcRounds = DEF_AVC_ROUNDS;
-                } else {
-                    avcRounds = ((String) spAtt.getSelectedItem()).trim();
-                }
-                String avcTries;
-                if (spTries.getSelectedItemPosition() == triesOpts.length - 1) {
-                    avcTries = eTries.getText().toString().trim();
-                    if (avcTries.isEmpty()) avcTries = DEF_AVC_TRIES;
-                } else {
-                    avcTries = triesVals[spTries.getSelectedItemPosition()];
-                }
-                String ksudMode = (String) spKsud.getSelectedItem();
-
-                String err = validateRunParams(cpu, spray, spread, delay,
-                        avcMode, sched, avcRounds, avcTries, ksudMode);
-                if (err != null) {
-                    new AlertDialog.Builder(MainActivity.this)
-                            .setTitle("Invalid run params")
-                            .setMessage(err)
-                            .setPositiveButton("OK", null)
-                            .show();
-                    return;
-                }
-
-                setPref(K_CPU, cpu);
-                setPref(K_SPRAY, spray);
-                setPref(K_SPREAD, spread);
-                setPref(K_PATCH_DELAY, delay);
-                setPref(K_AVC_MODE, avcMode);
-                setPref(K_AVC_SCHED, sched);
-                setPref(K_ATTEMPTS_LEGACY, avcRounds);
-                setPref(K_AVC_ROUNDS, avcRounds);
-                setPref(K_AVC_TRIES, avcTries);
-                setPref(K_KSUD_MODE, ksudMode);
-                onGo.run();
-            })
-            .setNegativeButton("Cancel", null)
-            .show();
-    }
-
-    private void confirmRoot(final boolean ksu) {
-        promptRunParams(() -> confirmRootInner(ksu));
-    }
-
-    private void confirmRootInner(final boolean ksu) {
-        String msg = "This runs a kernel use-after-free exploit (CVE-2026-99491) on diting / garnet.\n\n"
-                + "- Memory only: no boot/system/vendor writes, gone after reboot.\n"
-                + "- A reclaim miss can PANIC/REBOOT the device.\n"
-                + "- There is NO automatic retry. After any failure or if SELinux is not"
-                + " Enforcing, reboot and wait >= 60 s before trying again.\n"
-                + "- Requires: diting or garnet, Enforcing, uptime >= 60 s, Shizuku started over ADB.\n\n"
-                + (ksu ? "Variant: full chain + KernelSU late-load (su -c id proof)."
-                : "Variant: in-process euid 0 rootserver + rootcmd.")
-                + "\n\nRun once now?";
-        new AlertDialog.Builder(this)
-                .setTitle(ksu ? "Root + KernelSU" : "Temporary root")
-                .setMessage(msg)
-                .setPositiveButton("Run once", (dialog, which) ->
-                        runInBackground(ksu ? "ksu" : "root", () -> doRoot(ksu)))
-                .setNegativeButton("Cancel", null)
-                .show();
-    }
-
     private void doRoot(boolean ksu) {
         append("========== " + (ksu ? "Root + KernelSU" : "Root (non-KSU)") + " ==========");
         lastProofDump = "";
@@ -1228,10 +736,10 @@ public class MainActivity extends Activity {
             ensureChannelFiles();
 
             if (ksu) {
-                ShizukuShell.pushAsset(getAssets(), "exp-ksu", WORK + "/exp-ksu", 0755,
+                ShizukuShell.pushAsset(context.getAssets(), "exp-ksu", WORK + "/exp-ksu", 0755,
                         this::append);
-                ShizukuShell.pushAsset(getAssets(), "managers/" + managerDirName() + "/kernelsu.ko", KO_DEV, 0644, this::append);
-                ShizukuShell.pushAsset(getAssets(), "ko-syms-5.10.246-diting.txt",
+                ShizukuShell.pushAsset(context.getAssets(), "managers/" + managerDirName() + "/kernelsu.ko", KO_DEV, 0644, this::append);
+                ShizukuShell.pushAsset(context.getAssets(), "ko-syms-5.10.246-diting.txt",
                         SYMS_DEV, 0644, this::append);
                 MgrInfo mi = selectedManagerInfo();
                 if (mi == null || mi.packageName == null)
@@ -1247,7 +755,7 @@ public class MainActivity extends Activity {
                         "/data/local/tmp/ksu-pkg.txt", 0644, this::append);
                 extractLibksud(mi.packageName);
             } else {
-                ShizukuShell.pushAsset(getAssets(), "exp", WORK + "/exp", 0755,
+                ShizukuShell.pushAsset(context.getAssets(), "exp", WORK + "/exp", 0755,
                         this::append);
             }
 
@@ -1502,7 +1010,7 @@ public class MainActivity extends Activity {
     }
 
     private void extractLibksud(String pkg) throws Exception {
-        android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(pkg, 0);
+        android.content.pm.PackageInfo pi = context.getPackageManager().getPackageInfo(pkg, 0);
         String apk = pi.applicationInfo != null ? pi.applicationInfo.sourceDir : null;
         if (apk == null) throw new java.io.IOException("no sourceDir for " + pkg);
         String installedVer = pi.versionName == null ? "" : pi.versionName.trim();
@@ -1564,7 +1072,7 @@ public class MainActivity extends Activity {
         };
         for (String p : fallback) {
             try {
-                getPackageManager().getPackageInfo(p, 0);
+                context.getPackageManager().getPackageInfo(p, 0);
                 return p;
             } catch (Throwable ignored) {}
         }
@@ -1573,7 +1081,7 @@ public class MainActivity extends Activity {
 
     private boolean managerInstalled() {
         try {
-            getPackageManager().getPackageInfo(managerPackage(), 0);
+            context.getPackageManager().getPackageInfo(managerPackage(), 0);
             return true;
         } catch (Throwable t) {
             return false;
@@ -1595,7 +1103,7 @@ public class MainActivity extends Activity {
     }
 
     private String readManifestText() throws Exception {
-        try (java.io.InputStream is = getAssets().open("manifest.json")) {
+        try (java.io.InputStream is = context.getAssets().open("manifest.json")) {
             java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
             byte[] buf = new byte[2048];
             int n;
@@ -1649,29 +1157,31 @@ public class MainActivity extends Activity {
 
     private boolean isPkgInstalled(String pkg) {
         try {
-            getPackageManager().getPackageInfo(pkg, 0);
+            context.getPackageManager().getPackageInfo(pkg, 0);
             return true;
         } catch (Throwable t) {
             return false;
         }
     }
 
-    private void setupManagerSpinner() {
-        final java.util.List<MgrInfo> managers = readManagersFromManifest();
+    public List<ManagerOption> refreshManagers() {
+        final List<MgrInfo> managers = readManagersFromManifest();
         if (managers.isEmpty()) {
             append("[!] no managers found in manifest.json");
-            return;
+            managerOptions = new ArrayList<>();
+            notifyManagers(managerOptions, 0);
+            return managerOptions;
         }
-        String[] labels = new String[managers.size()];
+        List<ManagerOption> options = new ArrayList<>();
         for (int i = 0; i < managers.size(); i++) {
             MgrInfo m = managers.get(i);
-            String tag = isPkgInstalled(m.packageName) ? " [installed]" : " [NOT installed]";
-            labels[i] = m.displayName + " (" + m.name + ")" + tag;
+            boolean installed = isPkgInstalled(m.packageName);
+            options.add(new ManagerOption(m.name, m.displayName, m.packageName,
+                    m.version, installed));
         }
-        managerSpinner.setAdapter(new ArrayAdapter<>(this,
-                android.R.layout.simple_spinner_dropdown_item, labels));
 
-        String saved = getSharedPreferences(PREFS, MODE_PRIVATE).getString("manager", null);
+        String saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getString("manager", null);
         int pick = -1;
         if (saved != null) {
             for (int i = 0; i < managers.size(); i++) {
@@ -1697,56 +1207,53 @@ public class MainActivity extends Activity {
         }
         if (pick < 0) pick = 0;
 
-        final boolean[] initialized = { false };
-        managerSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
-                if (!initialized[0]) return;
-                if (pos < 0 || pos >= managers.size()) return;
-                selectedManager = managers.get(pos).name;
-                getSharedPreferences(PREFS, MODE_PRIVATE)
-                        .edit().putString("manager", selectedManager).apply();
-                append("[*] Manager changed: " + selectedManager
-                        + " pkg=" + managers.get(pos).packageName);
-            }
-            @Override public void onNothingSelected(AdapterView<?> p) {}
-        });
-
-        managerSpinner.setSelection(pick, false);
-        initialized[0] = true;
+        managerOptions = options;
         selectedManager = managers.get(pick).name;
         append("[*] Manager selected: " + selectedManager
                 + " pkg=" + managers.get(pick).packageName
                 + (isPkgInstalled(managers.get(pick).packageName)
                         ? " [installed]" : " [NOT installed]"));
+        notifyManagers(options, pick);
+        return options;
+    }
+
+    private void notifyManagers(final List<ManagerOption> options, final int selectedIndex) {
+        runOnMain(new Runnable() {
+            @Override
+            public void run() {
+                if (listener != null) listener.onManagersChanged(options, selectedIndex);
+            }
+        });
+    }
+
+    public void selectManager(int index) {
+        if (index < 0 || index >= managerOptions.size()) return;
+        ManagerOption m = managerOptions.get(index);
+        if (m.name.equals(selectedManager)) return;
+        selectedManager = m.name;
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putString("manager", selectedManager).apply();
+        append("[*] Manager changed: " + selectedManager + " pkg=" + m.packageName);
     }
 
     // -------------------------------------------------------------- rootcmd
 
-    private void showCommandDialog() {
-        final EditText input = new EditText(this);
-        input.setInputType(InputType.TYPE_CLASS_TEXT);
-        input.setText("/system/bin/id");
-        input.setHint("/system/bin/id");
-        new AlertDialog.Builder(this)
-                .setTitle("Run command via rootserver")
-                .setMessage("The command is executed by the in-process rootserver"
-                        + " (euid/fsuid 0, shell domain). Single command,"
-                        + " no shell pipeline.")
-                .setView(input)
-                .setPositiveButton("Run", (dialog, which) -> {
-                    final String cmd = input.getText().toString().trim();
-                    if (cmd.isEmpty()) return;
-                    int len = cmd.getBytes(StandardCharsets.UTF_8).length;
-                    if (len > 500) {
-                        append("[X] rootcmd rejected: command is " + len
-                                + " bytes (max 500).");
-                        toast("Command too long (max 500 bytes)");
-                        return;
-                    }
-                    runInBackground("rootcmd", () -> runRootCommand(cmd));
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
+    public void submitRootCommand(String raw) {
+        final String cmd = raw == null ? "" : raw.trim();
+        if (cmd.isEmpty()) return;
+        final int len = cmd.getBytes(StandardCharsets.UTF_8).length;
+        if (len > 500) {
+            append("[X] rootcmd rejected: command is " + len
+                    + " bytes (max 500).");
+            toast("Command too long (max 500 bytes)");
+            return;
+        }
+        runInBackground("rootcmd", new Runnable() {
+            @Override
+            public void run() {
+                runRootCommand(cmd);
+            }
+        });
     }
 
     private String runRootCommand(String command) {
@@ -1834,7 +1341,7 @@ public class MainActivity extends Activity {
     // -------------------------------------------------------------- markers
 
     private File markerFile() {
-        return new File(getFilesDir(), "last_run.txt");
+        return new File(context.getFilesDir(), "last_run.txt");
     }
 
     private void writeMarker(String text) {
@@ -1887,7 +1394,7 @@ public class MainActivity extends Activity {
 
     /** Last exploit stdout captured before the Shizuku channel died. */
     private File lastOutputFile() {
-        return new File(getFilesDir(), "exp_last.log");
+        return new File(context.getFilesDir(), "exp_last.log");
     }
 
     private void saveLastOutput(String text) {
