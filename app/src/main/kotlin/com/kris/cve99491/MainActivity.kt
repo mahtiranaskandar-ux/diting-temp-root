@@ -168,169 +168,185 @@ private fun DitingRootApp(
     var commandText by remember { mutableStateOf("/system/bin/id") }
     val savedParams = remember(prefsRevision) { controller.loadRunParams() }
 
-    if (showSettings) {
-        SettingsScreen(
-            controller = controller,
-            title = if (runKsuForSettings == null) "Settings" else "Run params",
-            primaryLabel = if (runKsuForSettings == null) "Save" else "Run",
-            onBack = {
-                showSettings = false
-                runKsuForSettings = null
-            },
-            onPrimary = { params ->
-                val error = controller.saveRunParams(params)
-                if (error != null) {
-                    errorMessage = error
-                } else {
-                    prefsRevision += 1
-                    val forKsu = runKsuForSettings
-                    showSettings = false
-                    runKsuForSettings = null
-                    if (forKsu != null) {
-                        confirmKsu = forKsu
-                    } else {
-                        onToast("Settings saved")
+    /*
+     * Miuix OverlayDialog registers its state in the LocalDialogStates list
+     * provided (and rendered) by the nearest Scaffold.  Without this root
+     * Scaffold the dialog state goes into the unreferenced fallback list and
+     * never becomes visible.
+     */
+    var lastConfirmKsu by remember { mutableStateOf(false) }
+    if (confirmKsu != null) lastConfirmKsu = confirmKsu == true
+
+    Scaffold(modifier = Modifier.fillMaxSize()) { _ ->
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (showSettings) {
+                SettingsScreen(
+                    controller = controller,
+                    title = if (runKsuForSettings == null) "Settings" else "Run params",
+                    primaryLabel = if (runKsuForSettings == null) "Save" else "Run",
+                    onBack = {
+                        showSettings = false
+                        runKsuForSettings = null
+                    },
+                    onPrimary = { params ->
+                        val error = controller.saveRunParams(params)
+                        if (error != null) {
+                            errorMessage = error
+                        } else {
+                            prefsRevision += 1
+                            val forKsu = runKsuForSettings
+                            showSettings = false
+                            runKsuForSettings = null
+                            if (forKsu != null) {
+                                confirmKsu = forKsu
+                            } else {
+                                onToast("Settings saved")
+                            }
+                        }
+                    },
+                )
+            } else {
+                MainScreen(
+                    controller = controller,
+                    logText = logText,
+                    statusText = statusText,
+                    busy = busy,
+                    managers = managers,
+                    managerIndex = managerIndex,
+                    params = savedParams,
+                    onOpenSettings = {
+                        runKsuForSettings = null
+                        showSettings = true
+                    },
+                    onOpenRunParams = { ksu ->
+                        runKsuForSettings = ksu
+                        showSettings = true
+                    },
+                    onManagerSelected = onManagerSelected,
+                    onCopyLog = onCopyLog,
+                    onOpenCommandDialog = {
+                        commandText = "/system/bin/id"
+                        showCommandDialog = true
+                    },
+                )
+            }
+
+            OverlayDialog(
+                show = confirmKsu != null,
+                title = if (lastConfirmKsu) "Root + KernelSU" else "Temporary root",
+                onDismissRequest = { confirmKsu = null },
+                content = {
+                    val ksu = lastConfirmKsu
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = rootConfirmMessage(ksu),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 340.dp)
+                                .verticalScroll(rememberScrollState())
+                                .padding(bottom = 12.dp),
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            ActionButton(
+                                "Cancel",
+                                Modifier.weight(1f),
+                                onClick = { confirmKsu = null },
+                            )
+                            ActionButton(
+                                text = "Run once",
+                                modifier = Modifier.weight(1f),
+                                primary = true,
+                                onClick = {
+                                    confirmKsu = null
+                                    controller.startRoot(ksu)
+                                },
+                            )
+                        }
                     }
-                }
-            },
-        )
-    } else {
-        MainScreen(
-            controller = controller,
-            logText = logText,
-            statusText = statusText,
-            busy = busy,
-            managers = managers,
-            managerIndex = managerIndex,
-            params = savedParams,
-            onOpenSettings = {
-                runKsuForSettings = null
-                showSettings = true
-            },
-            onOpenRunParams = { ksu ->
-                runKsuForSettings = ksu
-                showSettings = true
-            },
-            onManagerSelected = onManagerSelected,
-            onCopyLog = onCopyLog,
-            onOpenCommandDialog = {
-                commandText = "/system/bin/id"
-                showCommandDialog = true
-            },
-        )
+                },
+            )
+
+            val pendingError = errorMessage
+            OverlayDialog(
+                show = pendingError != null,
+                title = "Invalid run params",
+                onDismissRequest = { errorMessage = null },
+                content = {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = pendingError ?: "",
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 12.dp),
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                        ActionButton(
+                            text = "OK",
+                            modifier = Modifier.fillMaxWidth(),
+                            primary = true,
+                            onClick = { errorMessage = null },
+                        )
+                    }
+                },
+            )
+
+            OverlayDialog(
+                show = showCommandDialog,
+                title = "Run command via rootserver",
+                onDismissRequest = { showCommandDialog = false },
+                content = {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "The command is executed by the in-process rootserver"
+                                + " (euid/fsuid 0, shell domain). Single command,"
+                                + " no shell pipeline.",
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 12.dp),
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                        TextField(
+                            value = commandText,
+                            onValueChange = { commandText = it },
+                            label = "/system/bin/id",
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            ActionButton(
+                                text = "Cancel",
+                                modifier = Modifier.weight(1f),
+                                onClick = { showCommandDialog = false },
+                            )
+                            ActionButton(
+                                text = "Run",
+                                modifier = Modifier.weight(1f),
+                                enabled = !busy,
+                                primary = true,
+                                onClick = {
+                                    val command = commandText
+                                    showCommandDialog = false
+                                    controller.submitRootCommand(command)
+                                },
+                            )
+                        }
+                    }
+                },
+            )
+        }
     }
-
-    val pendingConfirm = confirmKsu
-    OverlayDialog(
-        show = pendingConfirm != null,
-        title = if (pendingConfirm == true) "Root + KernelSU" else "Temporary root",
-        onDismissRequest = { confirmKsu = null },
-        content = {
-            val ksu = pendingConfirm == true
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = rootConfirmMessage(ksu),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 340.dp)
-                        .verticalScroll(rememberScrollState())
-                        .padding(bottom = 12.dp),
-                    style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    ActionButton("Cancel", Modifier.weight(1f), onClick = { confirmKsu = null })
-                    ActionButton(
-                        text = "Run once",
-                        modifier = Modifier.weight(1f),
-                        primary = true,
-                        onClick = {
-                            confirmKsu = null
-                            controller.startRoot(ksu)
-                        },
-                    )
-                }
-            }
-        },
-    )
-
-    val pendingError = errorMessage
-    OverlayDialog(
-        show = pendingError != null,
-        title = "Invalid run params",
-        onDismissRequest = { errorMessage = null },
-        content = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = pendingError ?: "",
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 12.dp),
-                    style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
-                ActionButton(
-                    text = "OK",
-                    modifier = Modifier.fillMaxWidth(),
-                    primary = true,
-                    onClick = { errorMessage = null },
-                )
-            }
-        },
-    )
-
-    OverlayDialog(
-        show = showCommandDialog,
-        title = "Run command via rootserver",
-        onDismissRequest = { showCommandDialog = false },
-        content = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = "The command is executed by the in-process rootserver"
-                        + " (euid/fsuid 0, shell domain). Single command,"
-                        + " no shell pipeline.",
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 12.dp),
-                    style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
-                TextField(
-                    value = commandText,
-                    onValueChange = { commandText = it },
-                    label = "/system/bin/id",
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    ActionButton(
-                        text = "Cancel",
-                        modifier = Modifier.weight(1f),
-                        onClick = { showCommandDialog = false },
-                    )
-                    ActionButton(
-                        text = "Run",
-                        modifier = Modifier.weight(1f),
-                        enabled = !busy,
-                        primary = true,
-                        onClick = {
-                            val command = commandText
-                            showCommandDialog = false
-                            controller.submitRootCommand(command)
-                        },
-                    )
-                }
-            }
-        },
-    )
 }
 
 @Composable
