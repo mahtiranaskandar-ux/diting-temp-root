@@ -27,6 +27,7 @@ on:
           - 'fix/uaf-spray-all-cpus'
           - 'main'
           - 'manager-update'
+          - 'feat/dynamic-discovery-ko-build'
       commit:
         description: 'App code commit SHA to build (empty = latest commit of branch)'
         required: false
