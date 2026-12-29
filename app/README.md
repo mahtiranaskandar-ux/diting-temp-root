@@ -6,7 +6,7 @@ Android front end for the CVE-2026-99491 temporary-root tool on
 (i.e. as uid 2000 / `u:r:shell:s0`). Once Shizuku is running, no PC is needed
 for the exploit itself.
 
-- Package: `com.kris.cve99491`
+- Package: `com.hawks.cve99491`
 - App label: **Diting/Garnet Root**
 - minSdk 26, target/compileSdk 37 (minor API 2)
 - Miuix-style Jetpack Compose UI (Kotlin) with a settings/run-params screen
@@ -56,7 +56,7 @@ adb -s "$SERIAL" install -r -t DitingTempRoot.apk
 Debug builds use the standard local debug keystore (CI builds generate a fresh
 one), so an APK built on another machine can have a different signature. If Android reports
 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, uninstall the old package first
-(`adb uninstall com.kris.cve99491`); the Shizuku permission then has to be
+(`adb uninstall com.hawks.cve99491`); the Shizuku permission then has to be
 granted again, and the Shizuku server restarted so it re-reads the new UID.
 
 HyperOS may refuse with `INSTALL_FAILED_USER_RESTRICTED`. The following
@@ -100,7 +100,7 @@ root-started server.
 Grant before starting the server, or restart the server afterwards:
 
 ```sh
-adb -s "$SERIAL" shell pm grant com.kris.cve99491 moe.shizuku.manager.permission.API_V23
+adb -s "$SERIAL" shell pm grant com.hawks.cve99491 moe.shizuku.manager.permission.API_V23
 ```
 
 The app also has a **Grant Shizuku** button; the visible Shizuku dialog needs

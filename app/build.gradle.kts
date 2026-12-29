@@ -11,7 +11,7 @@ layout.buildDirectory.set(rootProject.layout.buildDirectory.dir("app"))
 val buildInfoSrc = layout.buildDirectory.dir("generated/source/buildInfo")
 
 val generateBuildInfo = tasks.register("generateBuildInfo") {
-    description = "Generate com.kris.cve99491.BuildInfo with the build commit"
+    description = "Generate com.hawks.cve99491.BuildInfo with the build commit"
     val outputDirectory = buildInfoSrc
     outputs.dir(outputDirectory)
     outputs.upToDateWhen { false }
@@ -27,12 +27,12 @@ val generateBuildInfo = tasks.register("generateBuildInfo") {
         } catch (t: Throwable) {
             "unknown"
         }
-        val directory = outputDirectory.get().asFile.resolve("com/kris/cve99491")
+        val directory = outputDirectory.get().asFile.resolve("com/hawks/cve99491")
         directory.mkdirs()
         directory.listFiles()?.forEach { stale -> if (stale.isFile) stale.delete() }
         directory.resolve("BuildInfo.java").writeText(
             buildString {
-                appendLine("package com.kris.cve99491;")
+                appendLine("package com.hawks.cve99491;")
                 appendLine()
                 appendLine("final class BuildInfo {")
                 appendLine("    static final String COMMIT = \"$commit\";")
@@ -45,7 +45,7 @@ val generateBuildInfo = tasks.register("generateBuildInfo") {
 }
 
 android {
-    namespace = "com.kris.cve99491"
+    namespace = "com.hawks.cve99491"
     compileSdk {
         version = release(37) {
             minorApiLevel = 2
@@ -53,7 +53,7 @@ android {
     }
     buildToolsVersion = "37.0.0"
     defaultConfig {
-        applicationId = "com.kris.cve99491"
+        applicationId = "com.hawks.cve99491"
         minSdk = 26
         targetSdk = 37
         versionCode = 2

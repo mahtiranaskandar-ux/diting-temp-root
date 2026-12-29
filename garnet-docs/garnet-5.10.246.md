@@ -107,7 +107,7 @@ This work extends the `fix/avc-hybrid-fallback` baseline at `ed07bc5` with
 four commits on `feat/trace-verified-reclaim-avc`, ending at `7a989aa`, plus
 the hybrid commits `aceb0e0`, `0975f85`, and `b18a8e2`. All edits are in
 `tool/patch.py` and its generated `tool/src/exp.c`, plus the app parameter
-fields in `app/src/com/kris/cve99491/MainActivity.java`; the existing AVC
+fields in `app/src/com/hawks/cve99491/MainActivity.java`; the existing AVC
 modes/hybrid schedule logic are retained.
 
 - `77e9324` — trace-confirmed UAF reclaim and kprobe-verified AVC node

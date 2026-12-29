@@ -1,4 +1,4 @@
-package com.kris.cve99491;
+package com.hawks.cve99491;
 
 import android.content.Context;
 import android.content.pm.PackageInfo;
@@ -318,7 +318,7 @@ public final class MainController {
 
     private void refreshStatus() {
         StringBuilder sb = new StringBuilder();
-        sb.append("package com.kris.cve99491 | target diting / garnet\n");
+        sb.append("package com.hawks.cve99491 | target diting / garnet\n");
         boolean alive = ShizukuShell.binderAlive();
         if (!alive) {
             sb.append("Shizuku: NOT RUNNING\n");

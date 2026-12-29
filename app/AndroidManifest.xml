@@ -3,7 +3,7 @@
 
     <!-- Shizuku API permission. Shizuku manager defines this as a dangerous
          runtime permission; it can be granted from the Shizuku dialog or by
-         `adb shell pm grant com.kris.cve99491 moe.shizuku.manager.permission.API_V23`. -->
+         `adb shell pm grant com.hawks.cve99491 moe.shizuku.manager.permission.API_V23`. -->
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
     <!-- Dynamic manager discovery: see all installed KernelSU-family managers
          (including forks not known at build time). The app is side-loaded and
@@ -56,7 +56,7 @@
              multiprocess=false and exported=true are checked by the provider. -->
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
-            android:authorities="com.kris.cve99491.shizuku"
+            android:authorities="com.hawks.cve99491.shizuku"
             android:enabled="true"
             android:exported="true"
             android:multiprocess="false"

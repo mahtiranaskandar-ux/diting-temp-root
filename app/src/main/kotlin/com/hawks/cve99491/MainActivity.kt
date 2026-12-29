@@ -1,4 +1,4 @@
-package com.kris.cve99491
+package com.hawks.cve99491
 
 import android.content.ClipData
 import android.content.ClipboardManager
