@@ -22,6 +22,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/stat.h>
 
 #define SHN_UNDEF 0
 #define SHN_LORESERVE 0xFF00
@@ -873,6 +874,14 @@ int ko_patch_cli(int argc, char **argv)
         fprintf(stderr, "usage: %s <in.ko> <out.ko> <syms.txt> <slide_hex> <vermagic>\n", argv[0]);
         return 2;
     }
+    /* Never leave a stale output that a later loader could mistake for this
+     * boot's patched module.  Failure paths must leave no output at all. */
+    if (unlink(argv[2]) != 0 && errno != ENOENT) {
+        printf("ERR=unlink_old:%d\n", errno);
+        return 1;
+    }
+    printf("[ko_patch] start in=%s out=%s syms=%s slide=%s release=%s\n",
+           argv[1], argv[2], argv[3], argv[4], argv[5]);
     data = read_all(argv[1], &len);
     if (!data) { printf("ERR=read:%d\n", errno); return 1; }
     slide = strtoull(argv[4], NULL, 0);
@@ -904,8 +913,16 @@ int ko_patch_cli(int argc, char **argv)
         return 1;
     }
 
-    /* 先写临时文件，全部成功后才 rename，失败时不发布半成品。 */
-    tmp_len = strlen(argv[2]) + 32;
+    if (missing > 0) {
+        printf("ERR=missing_symbols:%d PATCHED=%d MISSING=%d\n",
+               missing, patched, missing);
+        free(data);
+        return 1;
+    }
+    /* Write to a private fd with O_EXCL|O_NOFOLLOW, fsync, fchmod on the
+     * fd, then publish atomically.  No predictable tempfile reuse or
+     * symlink following in the shared /data/local/tmp directory. */
+    tmp_len = strlen(argv[2]) + 48;
     tmp = malloc(tmp_len);
     if (!tmp) {
         printf("ERR=write:%d\n", ENOMEM);
@@ -913,18 +930,38 @@ int ko_patch_cli(int argc, char **argv)
         return 1;
     }
     snprintf(tmp, tmp_len, "%s.tmp.%ld", argv[2], (long)getpid());
-    out = fopen(tmp, "wb");
-    if (!out) {
-        int e = errno;
+    (void)unlink(tmp);
+    {
+        int tfd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW |
+                          O_CLOEXEC, 0600);
 
-        printf("ERR=write:%d\n", e);
-        free(tmp);
-        free(data);
-        return 1;
+        if (tfd < 0) {
+            int e = errno;
+
+            printf("ERR=write:%d\n", e);
+            free(tmp);
+            free(data);
+            return 1;
+        }
+        out = fdopen(tfd, "wb");
+        if (!out) {
+            int e = errno;
+
+            close(tfd);
+            unlink(tmp);
+            printf("ERR=write:%d\n", e);
+            free(tmp);
+            free(data);
+            return 1;
+        }
     }
     put = fwrite(data, 1, len, out);
     if (put != len)
         werr = EIO;
+    if (werr == 0 && fchmod(fileno(out), 0644) != 0)
+        werr = errno;
+    if (werr == 0 && fsync(fileno(out)) != 0)
+        werr = errno;
     if (fclose(out) != 0 && werr == 0)
         werr = errno;
     if (werr != 0) {
@@ -946,5 +983,5 @@ int ko_patch_cli(int argc, char **argv)
     free(tmp);
     free(data);
     printf("PATCHED=%d MISSING=%d VERMAGIC=%s\n", patched, missing, vermagic);
-    return 0;
+    return missing > 0 ? 1 : 0;
 }

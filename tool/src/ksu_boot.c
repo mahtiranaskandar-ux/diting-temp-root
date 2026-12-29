@@ -93,13 +93,14 @@ static void ksu_sync(void)
 
 static int write_text_file(const char *path, const char *s)
 {
-    int f = open(path, O_WRONLY);
+    int f = open(path, O_WRONLY | O_NOFOLLOW | O_CLOEXEC);
     ssize_t n;
 
     if (f < 0)
         return -1;
     n = write(f, s, strlen(s));
-    close(f);
+    if (close(f) != 0 && n == (ssize_t)strlen(s))
+        return -1;
     return n == (ssize_t)strlen(s) ? 0 : -1;
 }
 
@@ -107,20 +108,38 @@ static long file_size(const char *path)
 {
     struct stat st;
 
-    return stat(path, &st) == 0 ? (long)st.st_size : -1;
+    /* lstat + S_ISREG: reject symlinks and non-regular files everywhere,
+     * including /data/local/tmp inputs and the patched module. */
+    if (lstat(path, &st) != 0 || !S_ISREG(st.st_mode))
+        return -1;
+    return (long)st.st_size;
 }
 
 static int copy_file(const char *src, const char *dst, mode_t mode)
 {
-    char buf[65536];
-    int in = open(src, O_RDONLY);
-    int out;
+    char buf[65536], tmp[700];
+    struct stat st;
+    int in = -1, out = -1, werr = 0, tl;
     ssize_t n;
 
-    if (in < 0)
+    tl = snprintf(tmp, sizeof tmp, "%s.tmp.%ld", dst, (long)getpid());
+    if (tl < 0 || (size_t)tl >= sizeof tmp)
         return -1;
-    out = open(dst, O_WRONLY | O_CREAT | O_TRUNC, mode);
+    in = open(src, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (in < 0) {
+        printf("[-] ksu: copy %s open failed errno=%d\n", src, errno);
+        return -1;
+    }
+    if (fstat(in, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) {
+        printf("[-] ksu: copy %s is not a non-empty regular file\n", src);
+        close(in);
+        return -1;
+    }
+    (void)unlink(tmp);
+    out = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+               0600);
     if (out < 0) {
+        printf("[-] ksu: copy temp %s open failed errno=%d\n", tmp, errno);
         close(in);
         return -1;
     }
@@ -131,19 +150,40 @@ static int copy_file(const char *src, const char *dst, mode_t mode)
             ssize_t w = write(out, p, (size_t)n);
 
             if (w <= 0) {
-                close(in);
-                close(out);
-                return -1;
+                werr = errno ? errno : EIO;
+                break;
             }
             p += w;
             n -= w;
         }
+        if (werr)
+            break;
     }
-    close(in);
-    close(out);
-    if (n < 0)
+    if (n < 0 && !werr)
+        werr = errno;
+    if (!werr && fsync(out) != 0)
+        werr = errno;
+    if (!werr && fchmod(out, mode) != 0)
+        werr = errno;
+    if (close(in) != 0 && !werr)
+        werr = errno;
+    in = -1;
+    if (close(out) != 0 && !werr)
+        werr = errno;
+    out = -1;
+    if (!werr && rename(tmp, dst) != 0)
+        werr = errno;
+    if (werr) {
+        if (in >= 0)
+            close(in);
+        if (out >= 0)
+            close(out);
+        (void)unlink(tmp);
+        printf("[-] ksu: copy %s -> %s failed errno=%d\n", src, dst, werr);
         return -1;
-    (void)chmod(dst, mode);
+    }
+    printf("[ksu] copy OK %s -> %s mode=%o size=%lld\n", src, dst,
+           (unsigned)mode, (long long)st.st_size);
     return 0;
 }
 
@@ -366,6 +406,8 @@ static int find_manager_apk(char *out, size_t cap)
 static int ensure_ksud(void)
 {
     char apk[512] = "", lib[600];
+
+    printf("[ksu] ensure_ksud: begin\n");
     char *slash;
 
     /* diting/garnet: the app pushes the libksud.so matching the active
@@ -376,11 +418,19 @@ static int ensure_ksud(void)
             printf("[-] ksu: cannot copy %s\n", KSU_KSDSRC);
             return -1;
         }
-        return set_ksu_label(KSU_KSud);
+        if (set_ksu_label(KSU_KSud) != 0) {
+            printf("[-] ksu: set_ksu_label %s failed\n", KSU_KSud);
+            return -1;
+        }
+        printf("[+] ksu: ensure_ksud refreshed from %s\n", KSU_KSDSRC);
+        return 0;
     }
     if (file_size(KSU_KSud) > 0) {
-        if (set_ksu_label(KSU_KSud) != 0)
+        if (set_ksu_label(KSU_KSud) != 0) {
+            printf("[-] ksu: set_ksu_label existing %s failed\n", KSU_KSud);
             return -1;
+        }
+        printf("[ksu] ensure_ksud: using existing %s\n", KSU_KSud);
         return 0;
     }
     if (find_manager_apk(apk, sizeof apk) != 0) {
@@ -420,7 +470,12 @@ static int ensure_ksud(void)
         printf("[-] ksu: cannot copy %s\n", lib);
         return -1;
     }
-    return set_ksu_label(KSU_KSud);
+    if (set_ksu_label(KSU_KSud) != 0) {
+        printf("[-] ksu: set_ksu_label %s failed\n", KSU_KSud);
+        return -1;
+    }
+    printf("[+] ksu: ensure_ksud extracted from %s\n", lib);
+    return 0;
 }
 
 /* Extract the android13-5.15 module from the manager via ksud. */
@@ -469,19 +524,28 @@ static int extract_module(char *out, size_t cap)
 }
 
 /* Patch the module for this boot's slide into /data/local/tmp without
- * loading it.  Used by the AVC endgame: the loader's fsuid is zeroed
- * later, so it can no longer create the temporary file in that
- * directory; it only re-opens the finished file. */
+ * loading it.  Any failure removes the output so a stale module can never
+ * be consumed later inside the Permissive window. */
 int ksu_preprepare_module(unsigned long long slide, const char *syms_path)
 {
     char ko[256], rel[128] = "", sslide[32];
     char *av[7];
 
+    printf("[ksu] preprepare: begin slide=%#llx syms=%s\n", slide,
+           syms_path && *syms_path ? syms_path : KSU_SYMS_DEFAULT);
     if (!syms_path || !*syms_path)
         syms_path = KSU_SYMS_DEFAULT;
     if (file_size(KSU_KO_DEFAULT) > 0) {
         snprintf(ko, sizeof ko, "%s", KSU_KO_DEFAULT);
     } else if (extract_module(ko, sizeof ko) != 0) {
+        printf("[-] ksu: preprepare: no usable module source\n");
+        (void)unlink(KSU_KO_PATCHED);
+        return -1;
+    }
+    printf("[ksu] preprepare: source=%s size=%ld\n", ko, file_size(ko));
+    if (unlink(KSU_KO_PATCHED) != 0 && errno != ENOENT) {
+        printf("[-] ksu: preprepare: cannot remove stale %s errno=%d\n",
+               KSU_KO_PATCHED, errno);
         return -1;
     }
     kernel_release(rel, sizeof rel);
@@ -493,11 +557,15 @@ int ksu_preprepare_module(unsigned long long slide, const char *syms_path)
     av[4] = sslide;
     av[5] = rel;
     av[6] = NULL;
-    printf("[ksu] preprepare ko_patch slide=%s release=%s\n", sslide, rel);
+    printf("[ksu] preprepare: ko_patch slide=%s release=%s\n", sslide, rel);
     if (ko_patch_cli(6, av) != 0 || file_size(KSU_KO_PATCHED) <= 0) {
-        printf("[-] ksu: preprepare patch failed\n");
+        printf("[-] ksu: preprepare patch failed (MISSING or patch error); "
+               "output removed\n");
+        (void)unlink(KSU_KO_PATCHED);
         return -1;
     }
+    printf("[+] ksu: preprepare OK out=%s size=%ld\n", KSU_KO_PATCHED,
+           file_size(KSU_KO_PATCHED));
     return 0;
 }
 
@@ -518,10 +586,11 @@ static int restore_enforcing(const char *where)
 /* finit_module the module the parent patched for this boot. */
 static int ksu_load_module(void)
 {
-    int fd;
+    struct stat st;
+    int fd, werr = -1;
 
     if (file_size(KSU_KO_PATCHED) <= 0) {
-        printf("[-] ksu: %s missing\n", KSU_KO_PATCHED);
+        printf("[-] ksu: %s missing or not a regular file\n", KSU_KO_PATCHED);
         return -1;
     }
     /* The parent patched the module while its fsuid still owned
@@ -530,9 +599,19 @@ static int ksu_load_module(void)
      * so the ksu_file label is not needed. */
     printf("[ksu] permissive: skipping ksu_file label\n");
     ksu_sync();
-    fd = open(KSU_KO_PATCHED, O_RDONLY | O_CLOEXEC);
-    if (fd < 0)
+    fd = open(KSU_KO_PATCHED, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) {
+        printf("[-] ksu: open %s failed errno=%d\n", KSU_KO_PATCHED, errno);
         return -1;
+    }
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) {
+        printf("[-] ksu: %s failed regular-file check\n", KSU_KO_PATCHED);
+        close(fd);
+        return -1;
+    }
+    printf("[ksu] module: loading %s size=%lld (regular/no-follow)\n",
+           KSU_KO_PATCHED, (long long)st.st_size);
+    ksu_sync();
     errno = 0;
     {
         long rc = syscall(SYS_finit_module, fd, "allow_shell=1", 0);
@@ -548,8 +627,9 @@ static int ksu_load_module(void)
         ksu_sync();
         if (rc != 0 || enf_err != 0)
             return -1;
+        werr = 0;
     }
-    return 0;
+    return werr;
 }
 
 static int ksu_grant_root(void)
