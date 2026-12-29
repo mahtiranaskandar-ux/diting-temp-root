@@ -147,6 +147,7 @@ public final class MainController {
     private final ExecutorService managerWorker = Executors.newSingleThreadExecutor();
     private final AtomicBoolean managerScanRunning = new AtomicBoolean(false);
     private final AtomicBoolean managerRescanRequested = new AtomicBoolean(false);
+    private final Object managerLock = new Object();
     private volatile boolean busy;
     private boolean permissionRequestedThisSession;
     private String lastProofDump = "";
@@ -1265,8 +1266,6 @@ public final class MainController {
             managerRescanRequested.set(true);
             return managerOptions;
         }
-        final String saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .getString("manager", null);
         append("[*] scanning installed packages for KernelSU-compatible managers...");
         managerWorker.execute(new Runnable() {
             @Override
@@ -1288,25 +1287,35 @@ public final class MainController {
                                 }
                             });
                     options = sr.options;
-                    managerCandidates = sr.candidates;
-                    managerOptions = options;
-                    int pick = chooseManager(options, saved);
-                    if (pick >= 0) {
-                        ManagerOption m = options.get(pick);
-                        selectedManager = m.packageName;
-                        append("[*] Manager selected: " + m.displayName
-                                + " pkg=" + m.packageName
-                                + (m.version.isEmpty() ? "" : " ver=" + m.version)
-                                + " [" + m.status + "]");
-                        if (saved != null && !saved.equals(m.packageName)) {
-                            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                                    .edit().putString("manager", m.packageName).apply();
+                    int pick;
+                    synchronized (managerLock) {
+                        managerCandidates = sr.candidates;
+                        managerOptions = options;
+                        String saved = selectedManager;
+                        if (saved == null || !hasManager(options, saved)) {
+                            saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                                    .getString("manager", null);
                         }
-                    } else {
-                        selectedManager = null;
-                        append("[!] No KernelSU-compatible manager found. Install one"
-                                + " (KernelSU, KernelSU-Next, ReSukiSU, FinaSU, Nova, ...)"
-                                + " and tap refresh.");
+                        pick = chooseManager(options, saved);
+                        if (pick >= 0) {
+                            ManagerOption m = options.get(pick);
+                            selectedManager = m.packageName;
+                            String persisted = context.getSharedPreferences(PREFS,
+                                    Context.MODE_PRIVATE).getString("manager", null);
+                            if (!m.packageName.equals(persisted)) {
+                                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                                        .edit().putString("manager", m.packageName).apply();
+                            }
+                            append("[*] Manager selected: " + m.displayName
+                                    + " pkg=" + m.packageName
+                                    + (m.version.isEmpty() ? "" : " ver=" + m.version)
+                                    + " [" + m.status + "]");
+                        } else {
+                            selectedManager = null;
+                            append("[!] No KernelSU-compatible manager found. Install one"
+                                    + " (KernelSU, KernelSU-Next, ReSukiSU, FinaSU, Nova, ...)"
+                                    + " and tap refresh.");
+                        }
                     }
                     notifyManagers(options, Math.max(pick, 0));
                 } catch (Throwable t) {
@@ -1323,23 +1332,51 @@ public final class MainController {
         return managerOptions;
     }
 
+    private static boolean hasManager(List<ManagerOption> options, String saved) {
+        if (saved == null || saved.trim().isEmpty()) return false;
+        for (ManagerOption m : options) {
+            if (m.suitable && ManagerScanner.matchesSaved(m, saved)) return true;
+        }
+        return false;
+    }
+
     private void notifyManagers(final List<ManagerOption> options, final int selectedIndex) {
         runOnMain(new Runnable() {
             @Override
             public void run() {
-                if (listener != null) listener.onManagersChanged(options, selectedIndex);
+                int index = selectedIndex;
+                synchronized (managerLock) {
+                    String sel = selectedManager;
+                    if (sel != null) {
+                        for (int i = 0; i < options.size(); i++) {
+                            if (sel.equals(options.get(i).packageName)) {
+                                index = i;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (options.isEmpty()) {
+                    index = 0;
+                } else if (index < 0 || index >= options.size()) {
+                    index = 0;
+                }
+                if (listener != null) listener.onManagersChanged(options, index);
             }
         });
     }
 
     public void selectManager(int index) {
-        List<ManagerOption> options = managerOptions;
-        if (index < 0 || index >= options.size()) return;
-        ManagerOption m = options.get(index);
-        if (m.packageName.equals(selectedManager)) return;
-        selectedManager = m.packageName;
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .edit().putString("manager", selectedManager).apply();
+        ManagerOption m;
+        synchronized (managerLock) {
+            List<ManagerOption> options = managerOptions;
+            if (index < 0 || index >= options.size()) return;
+            m = options.get(index);
+            if (m.packageName.equals(selectedManager)) return;
+            selectedManager = m.packageName;
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .edit().putString("manager", selectedManager).apply();
+        }
         append("[*] Manager changed: " + m.displayName + " pkg=" + m.packageName
                 + " [" + m.status + "]");
     }
