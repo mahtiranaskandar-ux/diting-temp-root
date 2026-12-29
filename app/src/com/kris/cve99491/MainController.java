@@ -164,8 +164,12 @@ public final class MainController {
 
     // ------------------------------------------------------------------ lifecycle
 
+    private static String appCommitLine() {
+        return "[*] App commit: " + BuildInfo.COMMIT;
+    }
+
     public void start() {
-        append("[*] App commit: " + BuildInfo.COMMIT);
+        append(appCommitLine());
         refreshManagers();
 
         Shizuku.addBinderReceivedListenerSticky(new Shizuku.OnBinderReceivedListener() {
@@ -249,7 +253,8 @@ public final class MainController {
             @Override
             public void run() {
                 log.setLength(0);
-                if (listener != null) listener.onLogChanged("");
+                log.append(appCommitLine()).append('\n');
+                if (listener != null) listener.onLogChanged(log.toString());
             }
         });
     }
