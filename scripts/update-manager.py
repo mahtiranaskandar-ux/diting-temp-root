@@ -1,38 +1,32 @@
 #!/usr/bin/env python3
 """
-Update KernelSU manager artifacts in the source tree.
+Update the static KernelSU fallback symbol table from a manager release LKM.
+
+Managers and their modules are discovered/extracted at runtime by the app, so
+no manager APK, libksud.so, kernelsu.ko or manager-update assets need to be
+uploaded.  This helper only keeps ksu/ko_syms_5.10.246-diting.txt current as a
+fallback if dynamic symbol building fails.
 
 Inputs (env):
-  MANAGER_APK_URL     - URL of the manager APK
-  MANAGER_APK_SHA256  - expected SHA-256 of the APK
-  LKM_URL             - URL of the kernelsu.ko (LKM)
-  LKM_SHA256          - expected SHA-256 of the LKM
+  LKM_URL     - URL of the kernelsu.ko (LKM)
+  LKM_SHA256  - expected SHA-256 of the LKM
 
 Actions:
-  1. download APK + LKM, verify SHA-256
-  2. extract libksud.so (arm64-v8a) from the APK, compute its SHA-256
-  3. parse LKM undefined symbols (readelf -sW)
-  4. compare against ksu/ko_syms_5.10.246-diting.txt
-  5. for each missing symbol, look up its link-time address in
+  1. download LKM, verify SHA-256
+  2. parse LKM undefined symbols (readelf -sW)
+  3. compare against ksu/ko_syms_5.10.246-diting.txt
+  4. for each missing symbol, look up its link-time address in
      port/garnet-5.10.246.kallsyms.txt and append to ko_syms
-  6. update SHA constants in scripts/fetch-assets.sh and app/build.sh
 """
 import hashlib
 import os
-import re
 import subprocess
-import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 KO_SYMS = ROOT / "ksu" / "ko_syms_5.10.246-diting.txt"
 KALLSYMS = ROOT / "port" / "garnet-5.10.246.kallsyms.txt"
-FETCH = ROOT / "scripts" / "fetch-assets.sh"
-BUILD = ROOT / "app" / "build.sh"
-
-APK_PATH = Path("/tmp/manager.apk")
 LKM_PATH = Path("/tmp/kernelsu.ko")
-LIBKSUD_PATH = Path("/tmp/libksud.so")
 
 
 def sha256(path: Path) -> str:
@@ -53,26 +47,6 @@ def verify_sha(path: Path, want: str, label: str) -> None:
     if got.lower() != want.lower():
         raise SystemExit(f"{label} SHA mismatch: got {got} want {want}")
     print(f"[+] {label} SHA ok: {got}")
-
-
-def extract_libksud(apk: Path, out: Path) -> None:
-    with zipfile.ZipFile(apk) as z:
-        names = z.namelist()
-        candidates = [
-            "lib/arm64-v8a/libksud.so",
-            "lib/arm64-v8a/libkernelsu.so",
-        ]
-        for c in candidates:
-            if c in names:
-                out.write_bytes(z.read(c))
-                print(f"[+] extracted {c} -> {out}")
-                return
-        for n in names:
-            if "arm64-v8a" in n and ("ksud" in n or "ksu" in n) and n.endswith(".so"):
-                out.write_bytes(z.read(n))
-                print(f"[+] extracted {n} -> {out}")
-                return
-        raise SystemExit("libksud.so not found in APK")
 
 
 def lkm_undefined(lkm: Path):
@@ -107,23 +81,14 @@ def parse_kallsyms(path: Path):
 
 
 def main():
-    apk_url = os.environ.get("MANAGER_APK_URL")
-    apk_sha = os.environ.get("MANAGER_APK_SHA256")
     lkm_url = os.environ.get("LKM_URL")
     lkm_sha = os.environ.get("LKM_SHA256")
 
-    if not all([apk_url, apk_sha, lkm_url, lkm_sha]):
-        raise SystemExit("missing env: MANAGER_APK_URL/SHA256, LKM_URL/SHA256")
-
-    download(apk_url, APK_PATH)
-    verify_sha(APK_PATH, apk_sha, "APK")
+    if not all([lkm_url, lkm_sha]):
+        raise SystemExit("missing env: LKM_URL/SHA256")
 
     download(lkm_url, LKM_PATH)
     verify_sha(LKM_PATH, lkm_sha, "LKM")
-
-    extract_libksud(APK_PATH, LIBKSUD_PATH)
-    libksud_sha = sha256(LIBKSUD_PATH)
-    print(f"[+] LIBKSUD_SHA={libksud_sha}")
 
     undef = lkm_undefined(LKM_PATH)
     print(f"[*] LKM undefined symbols: {len(undef)}")
@@ -150,22 +115,6 @@ def main():
 
     syms_sha = sha256(KO_SYMS)
     print(f"[+] SYMS_SHA={syms_sha}")
-
-    # update scripts/fetch-assets.sh
-    s = FETCH.read_text()
-    s = re.sub(r'^KO_SHA=.*$', f"KO_SHA={lkm_sha}", s, flags=re.M)
-    s = re.sub(r'^APK_SHA=.*$', f"APK_SHA={apk_sha}", s, flags=re.M)
-    s = re.sub(r'^LIBKSUD_SHA=.*$', f"LIBKSUD_SHA={libksud_sha}", s, flags=re.M)
-    FETCH.write_text(s)
-    print("[+] scripts/fetch-assets.sh updated")
-
-    # update app/build.sh
-    s = BUILD.read_text()
-    s = re.sub(r'^KO_SHA=.*$', f"KO_SHA={lkm_sha}", s, flags=re.M)
-    s = re.sub(r'^LIBKSUD_SHA=.*$', f"LIBKSUD_SHA={libksud_sha}", s, flags=re.M)
-    s = re.sub(r'^SYMS_SHA=.*$', f"SYMS_SHA={syms_sha}", s, flags=re.M)
-    BUILD.write_text(s)
-    print("[+] app/build.sh updated")
 
 
 if __name__ == "__main__":

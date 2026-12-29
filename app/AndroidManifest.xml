@@ -5,6 +5,13 @@
          runtime permission; it can be granted from the Shizuku dialog or by
          `adb shell pm grant com.kris.cve99491 moe.shizuku.manager.permission.API_V23`. -->
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
+    <!-- Dynamic manager discovery: see all installed KernelSU-family managers
+         (including forks not known at build time). The app is side-loaded and
+         not distributed on Google Play. -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <!-- OEM app-list gate on Xiaomi/HyperOS; Shizuku `pm list packages -f`
+         is used as a fallback when this is not granted. -->
+    <uses-permission android:name="com.android.permission.GET_INSTALLED_APPS" />
 
     <queries>
         <package android:name="moe.shizuku.privileged.api" />
@@ -12,12 +19,17 @@
              package visibility works on Android 11+ without a build-time
              placeholder substitution). -->
         <package android:name="me.weishu.kernelsu" />
+        <package android:name="me.weishu.kernelsu.pr" />
         <package android:name="com.derq31.kernelsu" />
         <package android:name="com.king.kernelsu" />
         <package android:name="com.rifsxd.ksunext" />
         <package android:name="com.resukisu.resukisu" />
+        <package android:name="org.bakasu.bakasu" />
         <package android:name="me.yuki.fina" />
         <package android:name="com.sukisu.nova" />
+        <package android:name="com.sukisu.ultra" />
+        <package android:name="com.kowx712.supermanager" />
+        <package android:name="com.ryu.kernelsu" />
     </queries>
 
     <application

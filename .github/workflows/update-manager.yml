@@ -1,16 +1,8 @@
-name: Update KernelSU Manager (manual)
+name: Update KernelSU Fallback Symbols (manual)
 
 on:
   workflow_dispatch:
     inputs:
-      manager_apk_url:
-        description: 'Manager APK URL'
-        required: true
-        type: string
-      manager_apk_sha256:
-        description: 'Manager APK SHA-256'
-        required: true
-        type: string
       lkm_url:
         description: 'kernelsu.ko (LKM) URL'
         required: true
@@ -30,7 +22,7 @@ permissions:
 
 jobs:
   update:
-    name: Update manager artifacts
+    name: Update fallback symbol table
     runs-on: ubuntu-24.04
 
     steps:
@@ -47,8 +39,6 @@ jobs:
 
       - name: Run update-manager.py
         env:
-          MANAGER_APK_URL: ${{ inputs.manager_apk_url }}
-          MANAGER_APK_SHA256: ${{ inputs.manager_apk_sha256 }}
           LKM_URL: ${{ inputs.lkm_url }}
           LKM_SHA256: ${{ inputs.lkm_sha256 }}
         run: |
@@ -57,16 +47,16 @@ jobs:
       - name: Show diff
         run: |
           git diff --stat || true
-          git diff -- scripts/fetch-assets.sh app/build.sh ksu/ko_syms_5.10.246-diting.txt | head -80 || true
+          git diff -- ksu/ko_syms_5.10.246-diting.txt | head -80 || true
 
       - name: Commit & push
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add scripts/fetch-assets.sh app/build.sh ksu/ko_syms_5.10.246-diting.txt
+          git add ksu/ko_syms_5.10.246-diting.txt
           if git diff --cached --quiet; then
             echo "No changes"
             exit 0
           fi
-          git commit -m "chore(manager): update from ${{ inputs.manager_apk_url }}"
+          git commit -m "chore(ko-syms): update static fallback symbols from LKM"
           git push origin ${{ inputs.branch }}

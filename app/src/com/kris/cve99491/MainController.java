@@ -14,13 +14,14 @@ import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
-import org.json.JSONArray;
-import org.json.JSONObject;
 import rikka.shizuku.Shizuku;
 
 /**
@@ -46,17 +47,28 @@ public final class MainController {
         public final String packageName;
         public final String version;
         public final boolean installed;
+        public final boolean suitable;
+        public final String status;
+        public final String reason;
+        public final String kmi;
+        public final boolean lateLoad;
         public final String label;
 
         ManagerOption(String name, String displayName, String packageName,
-                String version, boolean installed) {
+                String version, boolean installed, boolean suitable,
+                String status, String reason, String kmi, boolean lateLoad,
+                String label) {
             this.name = name;
             this.displayName = displayName;
             this.packageName = packageName;
             this.version = version;
             this.installed = installed;
-            this.label = displayName + " (" + name + ")"
-                    + (installed ? " [installed]" : " [NOT installed]");
+            this.suitable = suitable;
+            this.status = status;
+            this.reason = reason;
+            this.kmi = kmi;
+            this.lateLoad = lateLoad;
+            this.label = label;
         }
     }
 
@@ -81,7 +93,9 @@ public final class MainController {
     private static final String RS_OUT = "/data/local/tmp/cve99491.cmd.out";
     private static final String RS_STATUS = "/data/local/tmp/cve99491.cmd.status";
     private static final String KO_DEV = "/data/local/tmp/ksu-a12.ko";
-    private static final String SYMS_DEV = "/data/local/tmp/ko-syms-5.10.246-diting.txt";
+    private static final String KO_PATCHED_DEV = "/data/local/tmp/ksu-patched.ko";
+    private static final String SYMS_STATIC_DEV = "/data/local/tmp/ko-syms-5.10.246-diting.txt";
+    private static final String SYMS_DYN_DEV = "/data/local/tmp/ko-syms-dynamic.txt";
     private static final String LIBKSUD_DEV = "/data/local/tmp/libksud.so";
     private static final int PERM_REQUEST = 99491;
 
@@ -130,11 +144,16 @@ public final class MainController {
     private final StringBuilder log = new StringBuilder();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final ExecutorService managerWorker = Executors.newSingleThreadExecutor();
+    private final AtomicBoolean managerScanRunning = new AtomicBoolean(false);
+    private final AtomicBoolean managerRescanRequested = new AtomicBoolean(false);
     private volatile boolean busy;
     private boolean permissionRequestedThisSession;
     private String lastProofDump = "";
     private volatile String selectedManager = null;
-    private List<ManagerOption> managerOptions = new ArrayList<>();
+    private volatile List<ManagerOption> managerOptions = new ArrayList<>();
+    private volatile Map<String, ManagerScanner.Candidate> managerCandidates = new HashMap<>();
+    private volatile boolean lastScanUsedShell = false;
 
     public MainController(Context context, Listener listener) {
         this.context = context;
@@ -152,6 +171,9 @@ public final class MainController {
             public void onBinderReceived() {
                 append("[*] Shizuku binder received.");
                 refreshStatus();
+                if (!lastScanUsedShell && shizukuPermissionGranted()) {
+                    refreshManagers();
+                }
             }
         });
         Shizuku.addBinderDeadListener(new Shizuku.OnBinderDeadListener() {
@@ -169,6 +191,9 @@ public final class MainController {
                                 + (grantResult == PackageManager.PERMISSION_GRANTED
                                 ? "GRANTED" : "DENIED"));
                         refreshStatus();
+                        if (grantResult == PackageManager.PERMISSION_GRANTED) {
+                            refreshManagers();
+                        }
                     }
                 });
 
@@ -178,6 +203,7 @@ public final class MainController {
 
     public void destroy() {
         worker.shutdownNow();
+        managerWorker.shutdownNow();
     }
 
     private void runOnMain(Runnable r) {
@@ -734,26 +760,143 @@ public final class MainController {
 
         try {
             ensureChannelFiles();
+            String symsPath = SYMS_STATIC_DEV;
 
             if (ksu) {
                 ShizukuShell.pushAsset(context.getAssets(), "exp-ksu", WORK + "/exp-ksu", 0755,
                         this::append);
-                ShizukuShell.pushAsset(context.getAssets(), "managers/" + managerDirName() + "/kernelsu.ko", KO_DEV, 0644, this::append);
-                ShizukuShell.pushAsset(context.getAssets(), "ko-syms-5.10.246-diting.txt",
-                        SYMS_DEV, 0644, this::append);
-                MgrInfo mi = selectedManagerInfo();
-                if (mi == null || mi.packageName == null)
-                    throw new java.io.IOException("no selected manager info");
-                if (!isPkgInstalled(mi.packageName))
-                    throw new java.io.IOException(mi.packageName + " not installed");
-                if (!validPkgName(mi.packageName))
+                ManagerOption mgr = selectedManagerOptionSnapshot();
+                if (mgr == null) {
+                    throw new java.io.IOException("no root manager selected; install a "
+                            + "KernelSU-compatible manager and tap refresh");
+                }
+                if (!mgr.suitable) {
+                    throw new java.io.IOException("manager " + mgr.packageName
+                            + " is not usable: " + mgr.reason);
+                }
+                if (!validPkgName(mgr.packageName)) {
                     throw new java.io.IOException("invalid manager package name: "
-                            + mi.packageName);
+                            + mgr.packageName);
+                }
+                ManagerScanner.Candidate cand = managerCandidates.get(mgr.packageName);
+                if (cand == null) {
+                    throw new java.io.IOException("manager payload for " + mgr.packageName
+                            + " is missing from the last scan; tap refresh");
+                }
+
+                String release = shellKernelRelease();
+                String kmi = Ko_symsBuilder.kmiFromRelease(release);
+                if (kmi == null) {
+                    throw new java.io.IOException("cannot derive KMI from kernel release: "
+                            + release);
+                }
+                if (!cand.kmis.contains(kmi)) {
+                    throw new java.io.IOException("manager " + mgr.packageName
+                            + " does not embed " + kmi + "_kernelsu.ko (has "
+                            + join(cand.kmis, ",") + ")");
+                }
+                if ("late-load".equals(ksudMode) && !cand.lateLoad) {
+                    throw new java.io.IOException("manager " + mgr.packageName
+                            + " has no late-load support; use ksud mode finit_module or "
+                            + "choose another manager");
+                }
+                append("[*] manager: " + mgr.displayName + " pkg=" + mgr.packageName
+                        + (mgr.version.isEmpty() ? "" : " ver=" + mgr.version)
+                        + " kmi=" + kmi
+                        + " release=" + release);
+                byte[] lib = cand.loadPayload();
+                if (lib == null || lib.length == 0) {
+                    throw new java.io.IOException("cannot read libksud payload from "
+                            + mgr.packageName);
+                }
+                append("[*] libksud source: " + (cand.nativePath != null
+                        ? cand.nativePath : cand.apkPath + "!/" + cand.libEntry)
+                        + " size=" + lib.length);
+                ShizukuShell.pushBytes(lib, LIBKSUD_DEV, 0755, this::append);
                 // Pass the selected manager package to ksu_boot.c through
                 // the shell user (untrusted_app cannot write /data/local/tmp).
-                ShizukuShell.pushBytes((mi.packageName + "\n").getBytes(StandardCharsets.UTF_8),
+                ShizukuShell.pushBytes((mgr.packageName + "\n").getBytes(StandardCharsets.UTF_8),
                         "/data/local/tmp/ksu-pkg.txt", 0644, this::append);
-                extractLibksud(mi.packageName);
+
+                ShizukuShell.Result clean = ShizukuShell.sh(
+                        "rm -f " + KO_DEV + " " + KO_PATCHED_DEV + " " + SYMS_DYN_DEV,
+                        10000, null);
+                if (clean.channelDead || clean.timedOut || clean.code != 0) {
+                    throw new java.io.IOException("cannot clear stale module files: "
+                            + clean.code + " " + clean.error + " " + clean.stderr.trim());
+                }
+
+                String koAsset = kmi + "_kernelsu.ko";
+                append("[*] extracting " + koAsset + " from installed libksud.so...");
+                ShizukuShell.Result ex = ShizukuShell.exec(
+                        new String[]{LIBKSUD_DEV, "debug", "extract-binary", koAsset, KO_DEV},
+                        WORK, null, 30000, this::append);
+                if (ex.channelDead || ex.timedOut || ex.code != 0) {
+                    throw new java.io.IOException("libksud extract-binary failed: code="
+                            + ex.code + " dead=" + ex.channelDead + " timeout=" + ex.timedOut
+                            + " error=" + ex.error + " stderr=" + ex.stderr.trim());
+                }
+                long koSize = remoteFileSize(KO_DEV);
+                if (koSize <= 64) {
+                    throw new java.io.IOException("extracted " + KO_DEV
+                            + " is missing or too small (size=" + koSize + ")");
+                }
+                append("[+] extracted " + KO_DEV + " size=" + koSize);
+
+                append("[*] reading extracted kernelsu.ko for dynamic symbol resolution...");
+                ShizukuShell.Result b64 = ShizukuShell.exec(
+                        new String[]{"/system/bin/sh", "-c", "base64 " + KO_DEV},
+                        null, null, 90000, null);
+                if (b64.channelDead || b64.timedOut || b64.code != 0) {
+                    throw new java.io.IOException("could not read extracted kernelsu.ko: code="
+                            + b64.code + " dead=" + b64.channelDead + " timeout=" + b64.timedOut
+                            + " error=" + b64.error + " stderr=" + b64.stderr.trim());
+                }
+                byte[] koBytes;
+                try {
+                    koBytes = java.util.Base64.getMimeDecoder().decode(b64.stdout);
+                } catch (Throwable t) {
+                    throw new java.io.IOException("base64 decode of extracted kernelsu.ko failed: "
+                            + t);
+                }
+                if (koBytes.length != koSize) {
+                    throw new java.io.IOException("extracted kernelsu.ko size mismatch: remote="
+                            + koSize + " local=" + koBytes.length);
+                }
+                if (koBytes.length < 64 || koBytes[0] != 0x7f || koBytes[1] != 'E'
+                        || koBytes[2] != 'L' || koBytes[3] != 'F') {
+                    throw new java.io.IOException("extracted kernelsu.ko is not an ELF file");
+                }
+
+                Ko_symsBuilder.Result symResult = null;
+                try {
+                    symResult = Ko_symsBuilder.build(context, koBytes, kmi, release);
+                } catch (Throwable t) {
+                    append("[!] dynamic ko-syms failed: " + t);
+                }
+                if (symResult != null) {
+                    for (String line : symResult.logs) append(line);
+                    if (symResult.missingCount > 0) {
+                        append("[X] missing kernel symbols for " + mgr.packageName
+                                + " (" + symResult.missingCount + "): "
+                                + summarizeNames(symResult.missingNames, 40));
+                        throw new java.io.IOException("missing kernel symbols for "
+                                + mgr.displayName + " (" + symResult.missingCount
+                                + "): " + summarizeNames(symResult.missingNames, 12));
+                    }
+                    ShizukuShell.pushBytes(
+                            symResult.text.getBytes(StandardCharsets.UTF_8),
+                            SYMS_DYN_DEV, 0644, this::append);
+                    symsPath = SYMS_DYN_DEV;
+                    append("[+] dynamic ko-syms ready: resolved="
+                            + symResult.resolvedCount + " missing=0");
+                } else {
+                    append("[!] falling back to bundled static symbol table");
+                    ShizukuShell.pushAsset(context.getAssets(),
+                            "ko-syms-5.10.246-diting.txt", SYMS_STATIC_DEV, 0644,
+                            this::append);
+                    symsPath = SYMS_STATIC_DEV;
+                }
             } else {
                 ShizukuShell.pushAsset(context.getAssets(), "exp", WORK + "/exp", 0755,
                         this::append);
@@ -784,7 +927,7 @@ public final class MainController {
             argv.add(ksudMode);
             if (ksu) {
                 argv.add("--syms");
-                argv.add(SYMS_DEV);
+                argv.add(symsPath);
             }
             String[] cmdArgv = argv.toArray(new String[0]);
             append("[*] exec: " + join(java.util.Arrays.asList(cmdArgv), " "));
@@ -996,79 +1139,88 @@ public final class MainController {
         return root && enforcing && module;
     }
 
-    private MgrInfo selectedManagerInfo() {
-        if (selectedManager == null) return null;
-        for (MgrInfo m : readManagersFromManifest()) if (selectedManager.equals(m.name)) return m;
-        return null;
-    }
-
-    private static String normalizeVersion(String v) {
-        if (v == null) return "";
-        String t = v.trim();
-        if (t.startsWith("v") || t.startsWith("V")) t = t.substring(1);
-        return t;
-    }
-
-    private void extractLibksud(String pkg) throws Exception {
-        android.content.pm.PackageInfo pi = context.getPackageManager().getPackageInfo(pkg, 0);
-        String apk = pi.applicationInfo != null ? pi.applicationInfo.sourceDir : null;
-        if (apk == null) throw new java.io.IOException("no sourceDir for " + pkg);
-        String installedVer = pi.versionName == null ? "" : pi.versionName.trim();
-        MgrInfo mi = selectedManagerInfo();
-        String expectedVer = (mi != null && mi.version != null) ? mi.version.trim() : "";
-        if (!expectedVer.isEmpty() && !installedVer.isEmpty()
-                && !normalizeVersion(expectedVer).equals(normalizeVersion(installedVer))) {
-            append("[!] manager version mismatch: manifest=" + expectedVer
-                    + " installed=" + installedVer + " (" + pkg + ")");
-            throw new java.io.IOException("manager " + pkg + " version " + installedVer
-                    + " does not match bundled kernelsu.ko version " + expectedVer
-                    + "; install the matching manager or rebuild assets");
-        }
-        byte[] lib = null;
-        String entryName = null;
-        String[] candidates = {"lib/arm64-v8a/libksud.so", "lib/arm64/libksud.so"};
-        try (java.util.zip.ZipFile zf = new java.util.zip.ZipFile(apk)) {
-            for (String cand : candidates) {
-                java.util.zip.ZipEntry e = zf.getEntry(cand);
-                if (e == null || e.isDirectory()) continue;
-                try (java.io.InputStream in = zf.getInputStream(e)) {
-                    ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                    byte[] buf = new byte[65536];
-                    int n;
-                    while ((n = in.read(buf)) != -1) bos.write(buf, 0, n);
-                    byte[] data = bos.toByteArray();
-                    if (data.length == 0) continue;
-                    lib = data;
-                    entryName = cand;
-                    break;
-                }
-            }
-        }
-        if (lib == null) {
-            throw new java.io.IOException("libksud.so not found in " + apk + " (" + pkg + ")");
-        }
-        append("[*] extractLibksud: " + pkg + " ver=" + installedVer
-                + " entry=" + entryName + " size=" + lib.length);
-        ShizukuShell.pushBytes(lib, LIBKSUD_DEV, 0644, this::append);
-    }
-
-    private String manifestPackageName() {
-        if (selectedManager != null) {
-            java.util.List<MgrInfo> mgrs = readManagersFromManifest();
-            for (MgrInfo m : mgrs) {
-                if (selectedManager.equals(m.name)) return m.packageName;
+    private ManagerOption selectedManagerOptionSnapshot() {
+        String sel = selectedManager;
+        if (sel == null) return null;
+        for (ManagerOption m : managerOptions) {
+            if (sel.equals(m.packageName) || sel.equals(m.name)
+                    || sel.equalsIgnoreCase(m.displayName)) {
+                return m;
             }
         }
         return null;
+    }
+
+    private static String summarizeNames(List<String> names, int max) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < names.size() && i < max; i++) {
+            if (i > 0) sb.append(", ");
+            sb.append(names.get(i));
+        }
+        if (names.size() > max) sb.append(", ... (+").append(names.size() - max).append(" more)");
+        return sb.toString();
+    }
+
+    private boolean shizukuPermissionGranted() {
+        if (!ShizukuShell.binderAlive()) return false;
+        try {
+            return Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private List<ManagerScanner.ShellPackage> listPackagesViaShell() {
+        List<ManagerScanner.ShellPackage> empty = new ArrayList<>();
+        if (!shizukuPermissionGranted()) return empty;
+        ShizukuShell.Result r = ShizukuShell.sh(
+                "pm list packages -f 2>/dev/null || cmd package list packages -f 2>/dev/null || true",
+                30000, null);
+        if (r.channelDead || r.timedOut) return empty;
+        List<ManagerScanner.ShellPackage> list =
+                ManagerScanner.parsePackageList(r.stdout);
+        if (!list.isEmpty()) {
+            append("[*] shell package enumeration: " + list.size() + " packages");
+        }
+        return list;
+    }
+
+    private String shellKernelRelease() {
+        ShizukuShell.Result r = ShizukuShell.sh("uname -r", 10000, null);
+        if (!r.channelDead && !r.timedOut && r.code == 0) {
+            String s = firstLine(r.stdout);
+            if (!s.isEmpty()) return s;
+        }
+        String local = ManagerScanner.kernelRelease();
+        return local == null ? "" : local;
+    }
+
+    private long remoteFileSize(String path) {
+        ShizukuShell.Result r = ShizukuShell.sh(
+                "stat -c %s " + path + " 2>/dev/null || wc -c < " + path + " 2>/dev/null",
+                15000, null);
+        if (r.channelDead || r.timedOut || r.code != 0) return -1;
+        String s = firstLine(r.stdout);
+        try {
+            return Long.parseLong(s.trim());
+        } catch (Throwable t) {
+            return -1;
+        }
     }
 
     private String managerPackage() {
-        String pkg = manifestPackageName();
-        if (pkg != null && validPkgName(pkg)) return pkg;
+        ManagerOption sel = selectedManagerOptionSnapshot();
+        if (sel != null && validPkgName(sel.packageName)) return sel.packageName;
+        for (ManagerOption m : managerOptions) {
+            if (m.suitable && validPkgName(m.packageName)) return m.packageName;
+        }
         String[] fallback = {
-            "com.rifsxd.ksunext", "me.weishu.kernelsu",
-            "com.derq31.kernelsu", "com.king.kernelsu",
-            "com.resukisu.resukisu", "me.yuki.fina", "com.sukisu.nova"
+            "me.weishu.kernelsu", "me.weishu.kernelsu.pr",
+            "com.rifsxd.ksunext", "com.resukisu.resukisu",
+            "org.bakasu.bakasu", "me.yuki.fina", "com.sukisu.nova",
+            "com.sukisu.ultra", "com.derq31.kernelsu",
+            "com.king.kernelsu", "com.kowx712.supermanager",
+            "com.ryu.kernelsu"
         };
         for (String p : fallback) {
             try {
@@ -1080,6 +1232,7 @@ public final class MainController {
     }
 
     private boolean managerInstalled() {
+        if (selectedManagerOptionSnapshot() != null) return true;
         try {
             context.getPackageManager().getPackageInfo(managerPackage(), 0);
             return true;
@@ -1088,133 +1241,86 @@ public final class MainController {
         }
     }
 
-    // ---------------------------------------------------- multi-manager support
-
-    private static class MgrInfo {
-        String name;
-        String displayName;
-        String packageName;
-        String version;
-    }
-
-    private String managerDirName() {
-        return (selectedManager != null && !selectedManager.isEmpty())
-                ? selectedManager : "KernelSU";
-    }
-
-    private String readManifestText() throws Exception {
-        try (java.io.InputStream is = context.getAssets().open("manifest.json")) {
-            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
-            byte[] buf = new byte[2048];
-            int n;
-            while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
-            return bos.toString("UTF-8");
-        }
-    }
-
-    private String readManifestDefault() {
-        try {
-            JSONObject root = new JSONObject(readManifestText());
-            if (!root.has("default") || root.isNull("default")) return null;
-            String d = String.valueOf(root.opt("default")).trim();
-            return d.isEmpty() ? null : d;
-        } catch (Throwable t) {
-            return null;
-        }
-    }
-
-    private static String optString(JSONObject obj, String key) {
-        if (obj == null || !obj.has(key) || obj.isNull(key)) return null;
-        Object v = obj.opt(key);
-        return v == null ? null : String.valueOf(v);
-    }
-
-    private java.util.List<MgrInfo> readManagersFromManifest() {
-        java.util.List<MgrInfo> out = new java.util.ArrayList<>();
-        try {
-            JSONObject root = new JSONObject(readManifestText());
-            JSONArray arr = root.optJSONArray("managers");
-            if (arr == null) return out;
-            for (int i = 0; i < arr.length(); i++) {
-                JSONObject obj = arr.optJSONObject(i);
-                if (obj == null) continue;
-                MgrInfo m = new MgrInfo();
-                m.name = optString(obj, "name");
-                m.displayName = optString(obj, "display_name");
-                m.packageName = optString(obj, "package_name");
-                m.version = optString(obj, "version");
-                if (m.name != null && m.packageName != null) {
-                    if (m.displayName == null || m.displayName.isEmpty())
-                        m.displayName = m.name;
-                    out.add(m);
-                }
+    private static int chooseManager(List<ManagerOption> options, String saved) {
+        if (options.isEmpty()) return -1;
+        if (saved != null && !saved.trim().isEmpty()) {
+            for (int i = 0; i < options.size(); i++) {
+                ManagerOption m = options.get(i);
+                if (m.suitable && ManagerScanner.matchesSaved(m, saved)) return i;
             }
-        } catch (Throwable t) {
-            append("[!] readManagersFromManifest: " + t);
         }
-        return out;
+        // Scanner already sorts ready managers by preferred family order.
+        for (int i = 0; i < options.size(); i++) {
+            if (options.get(i).suitable) return i;
+        }
+        return 0;
     }
 
-    private boolean isPkgInstalled(String pkg) {
-        try {
-            context.getPackageManager().getPackageInfo(pkg, 0);
-            return true;
-        } catch (Throwable t) {
-            return false;
-        }
-    }
-
+    /**
+     * Scan installed packages for KernelSU-compatible managers on a private
+     * worker; the UI is updated through onManagersChanged when it finishes.
+     */
     public List<ManagerOption> refreshManagers() {
-        final List<MgrInfo> managers = readManagersFromManifest();
-        if (managers.isEmpty()) {
-            append("[!] no managers found in manifest.json");
-            managerOptions = new ArrayList<>();
-            notifyManagers(managerOptions, 0);
+        if (!managerScanRunning.compareAndSet(false, true)) {
+            managerRescanRequested.set(true);
             return managerOptions;
         }
-        List<ManagerOption> options = new ArrayList<>();
-        for (int i = 0; i < managers.size(); i++) {
-            MgrInfo m = managers.get(i);
-            boolean installed = isPkgInstalled(m.packageName);
-            options.add(new ManagerOption(m.name, m.displayName, m.packageName,
-                    m.version, installed));
-        }
-
-        String saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        final String saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .getString("manager", null);
-        int pick = -1;
-        if (saved != null) {
-            for (int i = 0; i < managers.size(); i++) {
-                if (managers.get(i).name.equals(saved)) { pick = i; break; }
-            }
-        }
-        if (pick < 0) {
-            String def = readManifestDefault();
-            if (def != null) {
-                for (int i = 0; i < managers.size(); i++) {
-                    MgrInfo m = managers.get(i);
-                    if (def.equals(m.name) || def.equals(m.packageName)) {
-                        pick = i;
-                        break;
+        append("[*] scanning installed packages for KernelSU-compatible managers...");
+        managerWorker.execute(new Runnable() {
+            @Override
+            public void run() {
+                List<ManagerOption> options = managerOptions;
+                try {
+                    List<ManagerScanner.ShellPackage> shell = listPackagesViaShell();
+                    lastScanUsedShell = !shell.isEmpty();
+                    String release = null;
+                    if (shizukuPermissionGranted()) {
+                        String r = shellKernelRelease().trim();
+                        if (!r.isEmpty()) release = r;
+                    }
+                    ManagerScanner.ScanResult sr = ManagerScanner.scan(context, shell,
+                            release, new ManagerScanner.Log() {
+                                @Override
+                                public void line(String line) {
+                                    append(line);
+                                }
+                            });
+                    options = sr.options;
+                    managerCandidates = sr.candidates;
+                    managerOptions = options;
+                    int pick = chooseManager(options, saved);
+                    if (pick >= 0) {
+                        ManagerOption m = options.get(pick);
+                        selectedManager = m.packageName;
+                        append("[*] Manager selected: " + m.displayName
+                                + " pkg=" + m.packageName
+                                + (m.version.isEmpty() ? "" : " ver=" + m.version)
+                                + " [" + m.status + "]");
+                        if (saved != null && !saved.equals(m.packageName)) {
+                            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                                    .edit().putString("manager", m.packageName).apply();
+                        }
+                    } else {
+                        selectedManager = null;
+                        append("[!] No KernelSU-compatible manager found. Install one"
+                                + " (KernelSU, KernelSU-Next, ReSukiSU, FinaSU, Nova, ...)"
+                                + " and tap refresh.");
+                    }
+                    notifyManagers(options, Math.max(pick, 0));
+                } catch (Throwable t) {
+                    append("[X] manager scan failed: " + t);
+                    notifyManagers(options, 0);
+                } finally {
+                    managerScanRunning.set(false);
+                    if (managerRescanRequested.getAndSet(false)) {
+                        refreshManagers();
                     }
                 }
             }
-        }
-        if (pick < 0) {
-            for (int i = 0; i < managers.size(); i++) {
-                if (isPkgInstalled(managers.get(i).packageName)) { pick = i; break; }
-            }
-        }
-        if (pick < 0) pick = 0;
-
-        managerOptions = options;
-        selectedManager = managers.get(pick).name;
-        append("[*] Manager selected: " + selectedManager
-                + " pkg=" + managers.get(pick).packageName
-                + (isPkgInstalled(managers.get(pick).packageName)
-                        ? " [installed]" : " [NOT installed]"));
-        notifyManagers(options, pick);
-        return options;
+        });
+        return managerOptions;
     }
 
     private void notifyManagers(final List<ManagerOption> options, final int selectedIndex) {
@@ -1227,13 +1333,15 @@ public final class MainController {
     }
 
     public void selectManager(int index) {
-        if (index < 0 || index >= managerOptions.size()) return;
-        ManagerOption m = managerOptions.get(index);
-        if (m.name.equals(selectedManager)) return;
-        selectedManager = m.name;
+        List<ManagerOption> options = managerOptions;
+        if (index < 0 || index >= options.size()) return;
+        ManagerOption m = options.get(index);
+        if (m.packageName.equals(selectedManager)) return;
+        selectedManager = m.packageName;
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit().putString("manager", selectedManager).apply();
-        append("[*] Manager changed: " + selectedManager + " pkg=" + m.packageName);
+        append("[*] Manager changed: " + m.displayName + " pkg=" + m.packageName
+                + " [" + m.status + "]");
     }
 
     // -------------------------------------------------------------- rootcmd

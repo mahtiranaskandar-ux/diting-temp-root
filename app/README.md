@@ -14,7 +14,8 @@ for the exploit itself.
   nothing survives a reboot.
 
 The exploit itself and its source live in [`../tool`](../tool). This app
-carries the built binaries and the KernelSU assets.
+carries the built binaries, a static fallback symbol table, and kernel
+kallsyms for runtime KernelSU manager discovery and module extraction.
 
 ## Build
 
@@ -28,19 +29,22 @@ Requirements:
 ```sh
 export ANDROID_SDK=$HOME/Android/Sdk
 export ANDROID_NDK=$HOME/Android/Sdk/ndk/29.0.14206865   # your r29 path
-sh ../scripts/fetch-assets.sh   # once, or when assets/manifest.json is missing
+sh ../scripts/fetch-assets.sh   # once, or when assets/exp is missing
 sh build.sh
 ```
 
 `build.sh` runs the Gradle wrapper (`./gradlew :app:assembleDebug`) and copies
 the APK to `app/DitingTempRoot.apk`. Generated assets live under `app/assets/`
 (ignored by git) and are prepared by
-[`../scripts/fetch-assets.sh`](../scripts/fetch-assets.sh) for the pinned
-KernelSU-Next v3.4.2 release (or bundled from `manager-update` in CI) and by
-`tool/build.sh` for `exp`/`exp-ksu`. Gradle also embeds the current git commit
-(`HEAD`, first 12 hex digits) in the APK; the app prints it as the first log
-line, `[*] App commit: <commit>`. Output: `DitingTempRoot.apk`, signed with a
-debug keystore.
+[`../scripts/fetch-assets.sh`](../scripts/fetch-assets.sh): `exp`/`exp-ksu`
+are built by `tool/build.sh`, the static fallback symbol table comes from
+`ksu/ko_syms_5.10.246-diting.txt`, and
+`app/assets/kallsyms/garnet-5.10.246.kallsyms.txt.gz` is tracked in git. No
+manager APK, `libksud.so`, `kernelsu.ko` or `manifest.json` is bundled;
+managers are discovered from installed packages at runtime. Gradle also embeds
+the current git commit (`HEAD`, first 12 hex digits) in the APK; the app prints
+it as the first log line, `[*] App commit: <commit>`. Output:
+`DitingTempRoot.apk`, signed with a debug keystore.
 
 ## Install
 
@@ -105,8 +109,13 @@ one tap.
 ## Use
 
 1. Launch **Diting/Garnet Root**. The status card shows the Shizuku binder,
-   permission, server uid, API version and SELinux context; the manager card
-   lets you pick and refresh the bundled root manager.
+   permission, server uid, API version and SELinux context. The manager card
+   scans installed apps at runtime for KernelSU-family managers (including
+   forks whose `libksud.so` filename is randomized, such as Nova), scans their
+   aarch64 native-library payloads for embedded `<kmi>_kernelsu.ko` assets and
+   `debug extract-binary` support, and ranks managers usable on the current
+   kernel KMI first. Tap refresh after installing, updating or granting
+   Shizuku access; the selection is saved in the existing `manager` pref.
 2. Tap **Check**. It runs `id`, `id -Z`, `getenforce`, uptime, boot_id,
    `ro.product.device`, `/proc/modules`, and probes tracefs and `/dev/uhid`.
    Preflight accepts `diting` or `garnet` and rejects any other product.
@@ -117,12 +126,21 @@ one tap.
    2026-12-25 run succeeded at 127 s, but an earlier ~90 s attempt panicked, so
    waiting longer is safer), then tap **Root + KernelSU** and confirm
    **Run once**.
-5. The app pushes the assets and runs `exp-ksu` with the stored Run params
-   (CPU, spray/spread, patch delay, AVC mode/schedule, attempts, ksud mode,
-   and `--syms /data/local/tmp/ko-syms-5.10.246-diting.txt`), then checks
-   `boot_id`, `getenforce`, `/proc/modules`, `su -c id` and
-   `su -c getenforce`. It prints **SUCCESS** only if the module is live, `su`
-   returns uid 0, and SELinux is Enforcing.
+5. The app pushes `exp-ksu` and the selected manager's payload as
+   `/data/local/tmp/libksud.so`, runs
+   `libksud.so debug extract-binary <kmi>_kernelsu.ko /data/local/tmp/ksu-a12.ko`,
+   pulls the extracted `.ko` back with base64, and builds
+   `/data/local/tmp/ko-syms-dynamic.txt` from the `.ko`'s `SHN_UNDEF` symbols
+   plus `init_cred`. It resolves them against the bundled kallsyms and any
+   non-zero live `/proc/kallsyms` entries, logs newly added symbols, and aborts
+   before the exploit if any required symbol is still missing. The bundled
+   `ko-syms-5.10.246-diting.txt` is used only as a fallback if dynamic building
+   itself fails. It then runs `exp-ksu` with the stored Run params (CPU,
+   spray/spread, patch delay, AVC mode/schedule, attempts, ksud mode, and
+   `--syms /data/local/tmp/ko-syms-dynamic.txt`), then checks `boot_id`,
+   `getenforce`, `/proc/modules`, `su -c id` and `su -c getenforce`. It prints
+   **SUCCESS** only if the module is live, `su` returns uid 0, and SELinux is
+   Enforcing.
 6. **Run root cmd** sends one command to the live in-process rootserver.
 7. **Quit rootserver** stops the server; the KernelSU module and `su` stay
    live until reboot.
@@ -143,10 +161,11 @@ one tap.
   [`../garnet-docs/garnet-5.10.246.md`](../garnet-docs/garnet-5.10.246.md).
   `percan`, `classic`, the hybrid `--avc-schedule` path (paused), and the
   `finit_module` userspace-install branch still lack separate device logs.
-- The device owner confirms all updates on the `manager-update` branch work
-  on garnet (BakaSU, FinaSU, NovaSU/Nova, KernelSU, KernelSU-Next). Only the
-  KernelSU-Next v3.4.2 late-load runs (`newest` and `allcand`) have detailed
-  logs checked in here.
+- Manager discovery and runtime `.ko` extraction work with the installed
+  KernelSU-family managers on garnet (KernelSU, KernelSU-Next, BakaSU, FinaSU,
+  Nova, including Nova's randomized library filename). Only the KernelSU-Next
+  v3.4.2 late-load runs (`newest` and `allcand`) have detailed logs checked in
+  here.
 - If a run fails, **reboot**. Do not retry on the same boot; the app does not
   retry automatically. One observed exception: a same-boot `allcand` retry
   succeeded after a failed `allcand` attempt (see garnet docs), but that is not

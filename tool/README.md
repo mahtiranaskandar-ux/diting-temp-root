@@ -33,20 +33,24 @@ pristine 5.15 reference via `patch.py` (every substitution is asserted), then bu
 
 ## KSU assets
 
-`run.sh ksu` needs the pinned KernelSU-Next v3.4.2 LKM, its `libksud.so`, and
-the shared 275-entry symbol table (`ksu/ko_syms_5.10.246-diting.txt`) for this
-exact kernel:
+`run.sh ksu` needs a matching LKM (`kernelsu.ko`), its `libksud.so`, and the
+shared 275-entry fallback symbol table (`ksu/ko_syms_5.10.246-diting.txt`) for
+this exact kernel:
 
 ```sh
 sh ../scripts/fetch-assets.sh
 ```
 
-That builds `exp`/`exp-ksu`, fetches the LKM and manager APK from the pinned
-KernelSU-Next v3.4.2 release (SHA-256 pinned), extracts `libksud.so`, and copies
-`ksu/ko_syms_5.10.246-diting.txt`. Nothing from KernelSU is committed here.
-The device owner confirms all updates on the `manager-update` branch work
-with all five bundled managers: BakaSU, FinaSU, NovaSU/Nova, KernelSU, and
-KernelSU-Next (the detailed log here is KernelSU-Next v3.4.2 late-load).
+That builds `exp`/`exp-ksu` and prepares the app assets (static fallback
+symbols plus tracked kallsyms). The Android app discovers installed
+KernelSU-family managers at runtime and extracts their `.ko`/symbols itself, so
+no manager upload or `manager-update` checkout is needed. For standalone CLI
+`run.sh ksu`, point `DITING_KSU_KO` and `DITING_LIBKSUD` at a matching LKM and
+manager `libksud.so` (or place them in the default paths in `run.sh`). Nothing
+from KernelSU is committed here. Runtime discovery works with the installed
+managers: BakaSU, FinaSU, NovaSU/Nova (including its randomized library
+filename), KernelSU, and KernelSU-Next (the detailed log here is KernelSU-Next
+v3.4.2 late-load).
 
 ## Usage
 

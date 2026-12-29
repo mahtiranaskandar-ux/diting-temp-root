@@ -435,7 +435,8 @@ private fun MainScreen(
                     }
                     if (managers.isEmpty()) {
                         Text(
-                            text = "No managers found in manifest.json.",
+                            text = "No compatible manager detected yet. Install a KernelSU-family"
+                                + " manager and tap \u21bb to rescan.",
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
@@ -444,11 +445,12 @@ private fun MainScreen(
                         )
                     } else {
                         val safeIndex = managerIndex.coerceIn(0, managers.size - 1)
+                        val selected = managers[safeIndex]
                         OverlaySpinnerPreference(
-                            title = "Manager",
+                            title = "Manager (runtime detection)",
                             items = dropdownItems(managers.map { it.label }),
                             selectedIndex = safeIndex,
-                            summary = "Package: ${managers[safeIndex].packageName}",
+                            summary = "Package: ${selected.packageName} · ${selected.status}",
                             showValue = true,
                             onSelectedIndexChange = onManagerSelected,
                         )

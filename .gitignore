@@ -7,7 +7,7 @@ tool/logs/
 logs/
 app/.deps/
 app/build/
-app/assets/
+app/assets/*
 app/DitingTempRoot.apk
 app/DitingTempRoot.apk.idsig
 
@@ -31,6 +31,9 @@ __pycache__/
 *.pyc
 .manager-inspect/
 app/assets/managers/
+!app/assets/kallsyms/
+app/assets/kallsyms/*
+!app/assets/kallsyms/garnet-5.10.246.kallsyms.txt.gz
 app/assets/manifest.json
 app/assets/ksu-a12.ko
 app/assets/libksud.so
