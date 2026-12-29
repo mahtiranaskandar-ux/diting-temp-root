@@ -1,0 +1,259 @@
+name: Build Diting Temp Root APK
+
+on:
+  push:
+    paths-ignore:
+      - "**.md"
+    branches:
+      - feat/support-garnet
+      - feat/trace-verified-reclaim-avc-miuix
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: "${{ github.workflow }}-${{ github.ref }}"
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    name: Build APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout app code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Checkout manager assets
+        id: managers
+        uses: actions/checkout@v4
+        continue-on-error: true
+        with:
+          ref: manager-update
+          path: manager-update
+          fetch-depth: 1
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: 21
+          distribution: zulu
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+
+      - name: Cache Android SDK components
+        id: cache-android
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.ANDROID_HOME }}/build-tools/37.0.0
+            ${{ env.ANDROID_HOME }}/platforms/android-37.2
+            ${{ env.ANDROID_HOME }}/ndk/29.0.14206865
+          key: android-sdk-37.2-bt37.0.0-ndk29-linux
+
+      - name: Install Android SDK components
+        if: steps.cache-android.outputs.cache-hit != 'true'
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager --install "build-tools;37.0.0" "platforms;android-37.2" "ndk;29.0.14206865"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build exp + exp-ksu
+        env:
+          ANDROID_NDK: ${{ env.ANDROID_HOME }}/ndk/29.0.14206865
+        run: |
+          set -euo pipefail
+          sh tool/build.sh
+          ls -la tool/build/
+
+      - name: Bundle app assets
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.managers.outcome }}" = "success" ] && [ -d manager-update/managers ]; then
+            echo "[*] bundling managers from manager-update"
+            rm -rf app/assets/managers app/assets/manifest.json
+            mkdir -p app/assets/managers
+
+            FOUND=0
+            for D in manager-update/managers/*/; do
+              [ -d "$D" ] || continue
+              M=$(basename "$D")
+              for f in manifest.json kernelsu.ko; do
+                [ -f "$D/$f" ] || { echo "[-] $M missing $f"; exit 1; }
+              done
+              mkdir -p "app/assets/managers/$M"
+              cp -f "$D/kernelsu.ko" "app/assets/managers/$M/"
+              FOUND=$((FOUND+1))
+              echo "[+] bundled: $M"
+            done
+            [ "$FOUND" -ge 1 ] || { echo "[-] no managers found"; exit 1; }
+
+            DEFAULT=$(tr -d '\n\r ' < manager-update/managers/active.txt 2>/dev/null || true)
+            export DEFAULT
+            python3 - <<'PY'
+          import json, hashlib, os
+          from pathlib import Path
+          src_root = Path("manager-update/managers")
+          dst_root = Path("app/assets/managers")
+          managers = []
+          for d in sorted(dst_root.iterdir()):
+              if not d.is_dir():
+                  continue
+              src_meta = src_root / d.name / "manifest.json"
+              meta = json.loads(src_meta.read_text()) if src_meta.exists() else {}
+              hashes = meta.get("hashes", {})
+              for fn in ("kernelsu.ko",):
+                  want = hashes.get(fn, "")
+                  got = hashlib.sha256((d / fn).read_bytes()).hexdigest()
+                  if want and got != want:
+                      raise SystemExit(f"[-] SHA mismatch {d.name}/{fn}: want {want} got {got}")
+              pkg = meta.get("package_name", "").strip()
+              if not pkg:
+                  raise SystemExit(f"[-] {d.name}: missing package_name")
+              managers.append({
+                  "name": d.name,
+                  "display_name": meta.get("name", d.name),
+                  "package_name": pkg,
+                  "version": meta.get("version", ""),
+                  "ko_sha256": hashes.get("kernelsu.ko", ""),
+                  "libksud_sha256": hashes.get("libksud.so", ""),
+              })
+          if not managers:
+              raise SystemExit("[-] no managers found")
+          default = os.environ.get("DEFAULT", "")
+          if not any(m["name"] == default for m in managers):
+              print(f"[!] active.txt '{default}' not found -> default = {managers[0]['name']}")
+              default = managers[0]["name"]
+          Path("app/assets/manifest.json").write_text(
+              json.dumps({"default": default, "managers": managers}, indent=2) + "\n"
+          )
+          print(f"[+] manifest.json: {len(managers)} managers, default={default}")
+          for m in managers:
+              print(f"    - {m['name']}: {m['package_name']}")
+          PY
+            cp -f tool/build/exp      app/assets/exp
+            cp -f tool/build/exp-ksu  app/assets/exp-ksu
+            cp -f ksu/ko_syms_5.10.246-diting.txt app/assets/ko-syms-5.10.246-diting.txt
+            chmod 755 app/assets/exp app/assets/exp-ksu
+          else
+            echo "[!] manager-update checkout unavailable; using pinned fetch-assets.sh"
+            sh scripts/fetch-assets.sh
+          fi
+          ls -la app/assets/
+          ls -la app/assets/managers/
+
+      - name: Verify assets
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, hashlib
+          from pathlib import Path
+          assets = Path("app/assets")
+          mf = json.loads((assets / "manifest.json").read_text())
+          assert mf.get("managers"), "manifest has no managers"
+          for m in mf["managers"]:
+              ko = assets / "managers" / m["name"] / "kernelsu.ko"
+              assert ko.is_file(), f"missing {ko}"
+              want = m.get("ko_sha256", "")
+              got = hashlib.sha256(ko.read_bytes()).hexdigest()
+              if want:
+                  assert got == want, f"SHA mismatch {ko}"
+          for f in ("exp", "exp-ksu", "ko-syms-5.10.246-diting.txt"):
+              assert (assets / f).is_file(), f"missing assets/{f}"
+          print(f"[+] verified {len(mf['managers'])} manager(s): " +
+                ", ".join(m["name"] for m in mf["managers"]))
+          PY
+
+      - name: Build APK
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace
+          cp -f build/app/outputs/apk/debug/app-debug.apk DitingTempRoot.apk
+
+      - name: Verify APK
+        run: |
+          set -euo pipefail
+          ls -la DitingTempRoot.apk
+          sha256sum DitingTempRoot.apk
+          echo "--- assets in APK ---"
+          unzip -l DitingTempRoot.apk | grep -E 'assets/(managers|manifest\.json|exp|ksu|ko-syms)' || true
+          AAPT2=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name aapt2 2>/dev/null | sort | tail -1)
+          if [ -n "$AAPT2" ]; then
+            "$AAPT2" dump badging DitingTempRoot.apk | head -5
+          fi
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: DitingTempRoot-garnet
+          path: DitingTempRoot.apk
+          archive: false
+          retention-days: 30
+
+  prerelease:
+    name: Create Pre-release
+    needs: build-apk
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/feat/support-garnet' && github.event_name == 'push'
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Prepare release files
+        run: |
+          mkdir -p release-files
+          find artifacts -type f -exec cp {} release-files/ \;
+          cd release-files
+          sha256sum DitingTempRoot.apk > sha256sum.txt
+          cat sha256sum.txt
+
+      - name: Update nightly tag
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f garnet-nightly
+          git push -f origin garnet-nightly
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: garnet-nightly
+          name: "Diting Temp Root — Garnet Nightly"
+          body: |
+            Automated build with **garnet** support.
+
+            - Commit: `${{ github.sha }}`
+            - Branch: `${{ github.ref_name }}`
+
+            ### Install
+            ```sh
+            adb install -r DitingTempRoot.apk
+            ```
+          prerelease: true
+          files: release-files/*
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
