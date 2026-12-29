@@ -152,6 +152,7 @@ public final class MainController {
     private boolean permissionRequestedThisSession;
     private String lastProofDump = "";
     private volatile String selectedManager = null;
+    private volatile String lastLoggedManager = null;
     private volatile List<ManagerOption> managerOptions = new ArrayList<>();
     private volatile Map<String, ManagerScanner.Candidate> managerCandidates = new HashMap<>();
     private volatile boolean lastScanUsedShell = false;
@@ -1178,12 +1179,7 @@ public final class MainController {
                 "pm list packages -f 2>/dev/null || cmd package list packages -f 2>/dev/null || true",
                 30000, null);
         if (r.channelDead || r.timedOut) return empty;
-        List<ManagerScanner.ShellPackage> list =
-                ManagerScanner.parsePackageList(r.stdout);
-        if (!list.isEmpty()) {
-            append("[*] shell package enumeration: " + list.size() + " packages");
-        }
-        return list;
+        return ManagerScanner.parsePackageList(r.stdout);
     }
 
     private String shellKernelRelease() {
@@ -1266,7 +1262,6 @@ public final class MainController {
             managerRescanRequested.set(true);
             return managerOptions;
         }
-        append("[*] scanning installed packages for KernelSU-compatible managers...");
         managerWorker.execute(new Runnable() {
             @Override
             public void run() {
@@ -1280,12 +1275,7 @@ public final class MainController {
                         if (!r.isEmpty()) release = r;
                     }
                     ManagerScanner.ScanResult sr = ManagerScanner.scan(context, shell,
-                            release, new ManagerScanner.Log() {
-                                @Override
-                                public void line(String line) {
-                                    append(line);
-                                }
-                            });
+                            release, null);
                     options = sr.options;
                     int pick;
                     synchronized (managerLock) {
@@ -1306,12 +1296,16 @@ public final class MainController {
                                 context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                                         .edit().putString("manager", m.packageName).apply();
                             }
-                            append("[*] Manager selected: " + m.displayName
-                                    + " pkg=" + m.packageName
-                                    + (m.version.isEmpty() ? "" : " ver=" + m.version)
-                                    + " [" + m.status + "]");
+                            if (!m.packageName.equals(lastLoggedManager)) {
+                                lastLoggedManager = m.packageName;
+                                append("[*] Manager selected: " + m.displayName
+                                        + " pkg=" + m.packageName
+                                        + (m.version.isEmpty() ? "" : " ver=" + m.version)
+                                        + " [" + m.status + "]");
+                            }
                         } else {
                             selectedManager = null;
+                            lastLoggedManager = null;
                             append("[!] No KernelSU-compatible manager found. Install one"
                                     + " (KernelSU, KernelSU-Next, ReSukiSU, FinaSU, Nova, ...)"
                                     + " and tap refresh.");
@@ -1374,6 +1368,7 @@ public final class MainController {
             m = options.get(index);
             if (m.packageName.equals(selectedManager)) return;
             selectedManager = m.packageName;
+            lastLoggedManager = m.packageName;
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                     .edit().putString("manager", selectedManager).apply();
         }
