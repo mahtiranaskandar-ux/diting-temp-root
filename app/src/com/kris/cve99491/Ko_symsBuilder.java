@@ -104,8 +104,7 @@ final class Ko_symsBuilder {
 
         String assetName = resolveKallsymsAsset(ctx, release, kmi.trim());
         if (assetName != null) {
-            try (InputStream raw = ctx.getAssets().open(assetName);
-                 InputStream in = new BufferedInputStream(new GZIPInputStream(raw))) {
+            try (InputStream in = openKallsymsAsset(ctx, assetName)) {
                 int n = parseKallsymsStream(in, unresolved, found);
                 logs.add("[ko_syms] source=" + assetName
                         + " matched=" + n + " remaining=" + unresolved.size());
@@ -189,7 +188,7 @@ final class Ko_symsBuilder {
         String version = releaseVersion(release);
         if (version != null) {
             for (String f : list) {
-                if (!f.endsWith(".txt.gz")) continue;
+                if (!isKallsymsAsset(f)) continue;
                 String low = f.toLowerCase(Locale.US);
                 if (low.contains(version.toLowerCase(Locale.US))) {
                     return ASSET_KALLSYMS_DIR + "/" + f;
@@ -203,7 +202,7 @@ final class Ko_symsBuilder {
             String norm = normalizeKmi(kmi);
             if (norm != null) {
                 for (String f : list) {
-                    if (!f.endsWith(".txt.gz")) continue;
+                    if (!isKallsymsAsset(f)) continue;
                     if (f.toLowerCase(Locale.US).contains(norm.toLowerCase(Locale.US))) {
                         return ASSET_KALLSYMS_DIR + "/" + f;
                     }
@@ -211,6 +210,32 @@ final class Ko_symsBuilder {
             }
         }
         return null;
+    }
+
+    private static boolean isKallsymsAsset(String name) {
+        if (name == null) return false;
+        String low = name.toLowerCase(Locale.US);
+        if (!low.contains("kallsyms")) return false;
+        return low.endsWith(".txt.gz") || low.endsWith(".txt");
+    }
+
+    /**
+     * Android Gradle/aapt2 automatically gunzips tracked ".gz" assets while
+     * packaging, so the APK may contain either "foo.txt.gz" or "foo.txt".
+     * Detect the gzip magic bytes so both forms read correctly.
+     */
+    private static InputStream openKallsymsAsset(Context ctx, String assetName)
+            throws IOException {
+        BufferedInputStream in = new BufferedInputStream(
+                ctx.getAssets().open(assetName), 65536);
+        in.mark(2);
+        int b1 = in.read();
+        int b2 = in.read();
+        in.reset();
+        if (b1 == 0x1f && b2 == 0x8b) {
+            return new GZIPInputStream(in);
+        }
+        return in;
     }
 
     private static String releaseVersion(String release) {
