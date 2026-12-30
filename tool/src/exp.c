@@ -3170,11 +3170,16 @@ static int kaslr_validate_word(unsigned long long worker,
                                unsigned long long *slide_out,
                                const char *where) {
     const unsigned long long low21 = 0x1fffffULL;
+    /* VA_BITS=39: kernel addresses occupy the top 256GiB of the 64-bit
+     * address space, so valid slides from the link-time base stay below
+     * 0x4000000000 (observed 102GiB and 155GiB on this kernel). */
+    const unsigned long long kernel_va_span = 0x4000000000ULL;
     unsigned long long slide = worker - SYM_UHID_WORKER;
-    int canonical = ((worker >> 48) == 0xffffULL);
+    int canonical = ((worker >> 38) == 0x3ffffffULL);
     int low_match = ((worker & low21) == (SYM_UHID_WORKER & low21));
     int slide_align = ((slide & low21) == 0);
-    int slide_range = (slide <= 0x2000000000ULL);
+    int slide_range = (worker >= SYM_UHID_WORKER &&
+                       slide < kernel_va_span);
 
     printf("[kaslr] %s worker=%#llx canonical=%d low21=%#llx expected=%#llx "
            "low_match=%d slide=%#llx align2m=%d range=%d\n",
