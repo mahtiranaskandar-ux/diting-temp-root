@@ -1,5 +1,5 @@
 #!/bin/sh
-# Reproducible build for the diting (5.10.246) CVE-2026-99491 temp-root tool.
+# Reproducible build for the garnet-diting (5.10.246) CVE-2026-99491 temp-root tool.
 # Fixed NDK: Android NDK r29 (API 24), layout verified in the profile report.
 set -eu
 

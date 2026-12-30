@@ -51,14 +51,15 @@ Two profiles exist so neither device's status hides the other:
 
 | Profile | Scope | `verified` |
 |---|---|---|
-| [`diting-5.10.246.profile.json`](../port/diting-5.10.246.profile.json) | Redmi K50 Ultra / diting static derivation from diting ELF symbols and disassembly | `0` (no diting device log recorded) |
+| [`diting-5.10.246.profile.json`](../port/diting-5.10.246.profile.json) | Redmi K50 Ultra / diting target using the shared 5.10.246 layout derived from the garnet ELF; not independently verified on diting | `0` (no diting device log recorded) |
 | [`garnet-5.10.246.profile.json`](../port/garnet-5.10.246.profile.json) | Redmi Note 13 Pro 5G / garnet shared 5.10.246 offsets with ELF evidence, 2026-12-12 and 2026-12-25 runtime checks (`newest`, `allcand` and one failed same-boot `allcand` attempt), and `garnet_evidence` | `1` (device-verified on garnet) |
 
-The garnet profile carries the same offset/constant values as the diting
-profile because the two devices report the same kernel release and the
-kernel symbol/call-site checks below matched. Its `garnet_evidence` block
-records the checks and the layout caveat; its `runtime_checks` block records
-the read-only HWCAP2/MTE/KFENCE observations and the 2026-12-12 run outcome.
+The garnet profile is the source of the shared 5.10.246 offset/constant
+values, derived from the garnet `vmlinux.elf`; the diting profile is a static
+alias for the same kernel release and was not independently verified on a
+diting device. The garnet profile's `garnet_evidence` block records the checks
+and the layout caveat; its `runtime_checks` block records the read-only
+HWCAP2/MTE/KFENCE observations and the 2026-12-12 run outcome.
 
 ### Symbol and disassembly cross-checks
 
@@ -79,8 +80,8 @@ Limits of this evidence:
 
 - The kernel ELFs do not contain DWARF/BTF debug information. The structure
   field offsets (for example `input_dev`, `uhid_device`, `cred`, `avc_node`)
-  are the shared 5.10.246 layout recorded by the diting profile; they were
-  not independently re-derived from garnet debug types.
+  are the shared 5.10.246 layout recorded in the garnet profile from the
+  garnet ELF/disassembly analysis; they do not come from debug types.
 - Address/site matches verify the binary code paths and symbol locations,
   not SELinux policy, tracefs write access, KASAN/MTE boot state, KSU LKM
   loading, or any heap-reclaim outcome on a garnet device. Those runtime

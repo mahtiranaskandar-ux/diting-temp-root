@@ -245,7 +245,7 @@
    "security_prepare_creds_alloc": "0xffffffc0088bc828 calls __kmalloc; return 0xffffffc0088bc868 (low21 0xbc868); blob stored at cred+0x78",
    "avc_alloc_node_alloc": "0xffffffc0088c44b0 calls kmem_cache_alloc; return 0xffffffc0088c44e0 (low21 0xc44e0)"
   },
-  "layout_caveat": "the kernel ELFs have no DWARF/BTF; structure field offsets are the shared 5.10.246 layout used by the diting profile, not independently derived from garnet debug types. The 2026-12-12 garnet device run confirms the baseline chain works with them."
+  "layout_caveat": "the kernel ELFs have no DWARF/BTF; structure field offsets are the shared 5.10.246 layout recorded in this profile from the garnet ELF/disassembly analysis, not from debug types. The 2026-12-12 garnet device run confirms the baseline chain works with them."
  },
  "runtime_checks": {
   "checked_on": "2026-12-12",

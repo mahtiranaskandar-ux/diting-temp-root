@@ -13,7 +13,7 @@ tips were kept unchanged.
 
 ### 1. diting baseline (`e99fdc6`)
 
-Ported the public 5.15 wacom/uhid chain to the 5.10.246 build (released under the initial diting name):
+Ported the public 5.15 wacom/uhid chain to the 5.10.246 build (released under the initial diting name; the 5.10.246 offsets and symbol addresses were derived from the garnet `vmlinux.elf`):
 
 - KASLR leak through the forged ToolSerial usage array (`CVE-2026-98499`);
   indices 2288/2289 read the two halves of

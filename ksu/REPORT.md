@@ -1,27 +1,27 @@
-# KernelSU LKM 符号表 — diting (5.10.246-android12-9)
+# KernelSU LKM 符号表 — garnet-diting (5.10.246-android12-9)
 
 > **当前状态说明**：本文记录最初的 KernelSU 官方 v3.3.1 移植阶段（226 个未定义
 > 符号 + `init_cred`，共 227 行，KO/APK 的 SHA-256 和解析过程均针对 v3.3.1）。
 > 当前运行时已迁移到 KernelSU-Next v3.4.2，`ko_syms_5.10.246-garnet-diting.txt` 已扩充为
-> 275 条（由多管理器任务自动补入 BakaSU 等管理器所需符号；所有 275 条在 diting 与
-> garnet 的 kallsyms 中均解析到相同地址），`scripts/fetch-assets.sh` 和
+> 275 条（由多管理器任务自动补入 BakaSU 等管理器所需符号；所有 275 条在
+> garnet kallsyms 中均解析到相同地址），`scripts/fetch-assets.sh` 和
 > `app/build.sh` 的固定 URL/SHA-256 也已改为 v3.4.2。下文的数量、下载链接与验证
 > 结果仅适用于 v3.3.1 初始阶段，不应作为当前 v3.4.2 运行时资产的校验依据。
 
 > 注：本文是符号表生成阶段的技术记录；`work/`、`artifacts/` 与下载的二进制未随仓库分发。符号表本身在 `ko_syms_5.10.246-garnet-diting.txt`。
 
-生成对象：Redmi K50 Ultra（diting），内核
+生成对象：Redmi Note 13 Pro 5G（garnet），内核
 `5.10.246-android12-9-00021-gc9ff65e4f0d7-ab15866348`，KMI `android12-5.10`。
 本报告只做主机侧静态/逆向分析，未使用 adb，未接触设备，未执行任何下载的二进制。
 
 ## 0. 结论
 
-- KernelSU LKM 的 **226 个未定义符号全部在 diting vmlinux 中精确解析**，未解析 0 个。
+- KernelSU LKM 的 **226 个未定义符号全部在 garnet vmlinux 中精确解析**，未解析 0 个。
 - 输出表含 **227 行** = 226 个模块导入符号 + 1 个 `init_cred`
   （`ko_patch` 的 `track_throne` 改写会追加该符号，见第 2 节）。
 - 用参考仓库的 `ko_patch.c` 在本机编译后对 KO 副本做端到端打补丁验证：
   `TRACK_THRONE=patched`、`PATCHED=227`、`MISSING=0`，
-  补丁后 `SHN_UNDEF` 符号为 0、`SHN_ABS` 符号为 227，vermagic 与 diting 完全一致。
+  补丁后 `SHN_UNDEF` 符号为 0、`SHN_ABS` 符号为 227，vermagic 与 garnet 完全一致。
 - 所有地址落在 `0xffffffc008016128`–`0xffffffc00aa6bb18`，无 0 地址、无重名、无重复地址。
 - KO 来源为 KernelSU 官方 v3.3.1 release 的 `lkm-aarch64-android12-5.10_kernelsu.ko`，
   sha256 与官方 release asset 的 digest 完全一致（见第 1 节）。
@@ -32,7 +32,7 @@
 |---|---|
 | 内核 release | `5.10.246-android12-9-00021-gc9ff65e4f0d7-ab15866348` |
 | 内核 vermagic（从镜像中提取） | `5.10.246-android12-9-00021-gc9ff65e4f0d7-ab15866348 SMP preempt mod_unload modversions aarch64` |
-| 符号 ELF | kallsyms 重建的 `diting-vmlinux.elf`（未随仓库分发） |
+| 符号 ELF | garnet `vmlinux.elf`（未随仓库分发；kallsyms dump 见 `port/garnet-5.10.246.kallsyms.txt`） |
 | 符号 ELF 链接基址 | `0xffffffc008000000`（`.kernel` 段起始） |
 | 符号 ELF 规模 | 143,274 个符号；`.kernel` PROGBITS 大小 `0x2cc0f54`，另有 `.bss` NOBITS |
 | KernelSU KO | `lkm-aarch64-android12-5.10_kernelsu.ko`（官方 v3.3.1 release asset） |
@@ -49,13 +49,13 @@
 
 说明：
 
-- `diting-vmlinux.elf` 只有 6 个 section、`.kernel` 为 WAX，符号类型几乎全是
+- garnet `vmlinux.elf` 只有 6 个 section、`.kernel` 为 WAX，符号类型几乎全是
   函数类（`t`/`T`/`W`/`V`，与 kallsyms 重建一致），且不含 `__crc_*`。
   这是一个**从 kallsyms 重建的符号 ELF**，不是原始 vmlinux；
   其符号值是链接期虚拟地址，足以用于本任务的按名解析，但不能用于读取 section/relocation。
-- `diting-vmlinux.elf` 与 `kernel.bin` 中都能直接找到上面那条完整 vermagic 字符串，
+- garnet `vmlinux.elf` 与 `kernel.bin` 中都能直接找到上面那条完整 vermagic 字符串，
   因此 `ko_patch.c` 里硬编码的后缀 `" SMP preempt mod_unload modversions aarch64"`
-  对 diting 是精确匹配的，无需修改。
+  对 garnet 是精确匹配的，无需修改。
 - APK 中 `libkernelsu.so` 只是 JNI shim；真正的 `ksud` 是 `libksud.so`。
   `libksud.so` 的字符串里包含 `extract-binary` 以及
   `android12-5.10_kernelsu.ko` … `android17-6.18_kernelsu.ko` 等内嵌 KMI 名称。
@@ -325,14 +325,14 @@
 
 ## 4. 未解析项
 
-**无。** 226 个 KO `SHN_UNDEF` 符号全部精确命中 diting vmlinux，且名字唯一。
+**无。** 226 个 KO `SHN_UNDEF` 符号全部精确命中 garnet vmlinux，且名字唯一。
 
 备注：
 
 - 其中 9 个符号在 vmlinux 中是弱符号（nm 类型 `W`），但地址有效且唯一：
   `memchr`、`memcpy`、`memset`、`strchr`、`strcmp`、`strlen`、`strncmp`、
   `strnlen`、`strrchr`。
-- diting 有 `__cfi_slowpath`（`0xffffffc0083d2c50`），没有参考 5.15 内核里的
+- garnet 有 `__cfi_slowpath`（`0xffffffc0083d2c50`），没有参考 5.15 内核里的
   `__cfi_slowpath_diag`；本 KO 需要的正是 `__cfi_slowpath`，已解析。
 - 本 KO 需要 `__alloc_pages_nodemask`（不是参考表的 `__alloc_pages`），已解析。
 - KO 的 226 个未定义符号在 `.symtab` 中全部是 `GLOBAL` / `NOTYPE`；
@@ -359,7 +359,7 @@ PATCHED=227 MISSING=0 VERMAGIC=5.10.246-android12-9-00021-gc9ff65e4f0d7-ab158663
 
 - 剩余 `SHN_UNDEF`（有名字）符号数：**0**。
 - `SHN_ABS` 符号数：**227**。
-- `.modinfo` section header 已指向新 blob，其中新 `vermagic=` 与 diting 完全一致；
+- `.modinfo` section header 已指向新 blob，其中新 `vermagic=` 与 garnet 完全一致；
   原 `vermagic=5.10.252-dirty` 已改为 `zermagic=`。
 - `init_cred` 已作为 ABS 符号写入（slide=0x200000 时为
   `0xffffffc00a9c0a60`；链接地址 `0xffffffc00a7c0a60`）。
@@ -370,7 +370,7 @@ PATCHED=227 MISSING=0 VERMAGIC=5.10.246-android12-9-00021-gc9ff65e4f0d7-ab158663
 `finit_module` 加载路径，不经过该分支，因此不需要这条补丁。参考工具对该 KO
 输出 `absent` 并继续，行为正确。
 
-## 6. 集成建议（diting）
+## 6. 集成建议（garnet / diting）
 
 ### 6.1 设备侧文件放置
 
@@ -382,7 +382,7 @@ PATCHED=227 MISSING=0 VERMAGIC=5.10.246-android12-9-00021-gc9ff65e4f0d7-ab158663
 
 建议保持 `chmod 644` 可读。注意 `/data/local/tmp` 的 owner 写权限问题：
 `ksu_boot.c` 的设计是父进程先 patch 出 `ksu-patched.ko`，子进程只 reopen，
-这一点对 diting 同样适用。
+这一点对 garnet / diting 同样适用。
 
 ### 6.2 `ksu_boot.c` 需要改的常量
 
@@ -395,7 +395,7 @@ PATCHED=227 MISSING=0 VERMAGIC=5.10.246-android12-9-00021-gc9ff65e4f0d7-ab158663
 
 `KSU_KO_PATCHED`、`KSU_WORKDIR`、`KSU_KSud`、`GRANT_ROOT` 的 magic/ioctl 均无需改动。
 
-`extract_module()` 的 KMI 推导**已经适配 diting**：对
+`extract_module()` 的 KMI 推导**已经适配 garnet / diting**：对
 `5.10.246-android12-9-...` 会得到 `android12-5.10`，拼出
 `android12-5.10_kernelsu.ko`，与官方 ksud 内嵌名一致。
 但设备上已安装的管理器版本可能不是 v3.3.1；**更稳妥的做法是直接推送本目录的
@@ -406,12 +406,12 @@ PATCHED=227 MISSING=0 VERMAGIC=5.10.246-android12-9-00021-gc9ff65e4f0d7-ab158663
 
 - 默认 syms（约第 999 行与第 1733 行）：
   `/data/local/tmp/ko-syms-5.15.178.txt` → `/data/local/tmp/ko-syms-5.10.246-garnet-diting.txt`
-- usage/帮助文案（约第 1672–1673 行）同步改成 diting 的 KO/syms 名称。
+- usage/帮助文案（约第 1672–1673 行）同步改成 garnet-diting 的 KO/syms 名称。
 - 头部注释（约第 51–52 行）可改成 `android12-5.10_kernelsu.ko`（仅注释）。
 
-已核对：`exp.c` 里与 diting 相关的符号常量本身已经正确，不需要再改：
+已核对：`exp.c` 里与 garnet-diting 相关的符号常量本身已经正确，不需要再改：
 
-| 常量 | exp.c 值 | diting vmlinux 实测 |
+| 常量 | exp.c 值 | garnet vmlinux 实测 |
 |---|---|---|
 | `SYM_UHID_WORKER` | `0xffffffc00983eaf8` | `uhid_device_add_worker.cfi_jt` = `0xffffffc00983eaf8` |
 | `SYM_SELINUX_STATE` | `0xffffffc00aa53b90` | `selinux_state` = `0xffffffc00aa53b90` |
@@ -422,7 +422,7 @@ PATCHED=227 MISSING=0 VERMAGIC=5.10.246-android12-9-00021-gc9ff65e4f0d7-ab158663
 **不需要修改。** 理由：
 
 - syms 行格式与 `sscanf("%255s %llx")` 完全对齐；
-- 硬编码 vermagic 后缀与 diting 镜像中的字符串逐字节一致；
+- 硬编码 vermagic 后缀与 garnet 镜像中的字符串逐字节一致；
 - `track_throne` 的 `ksu_cred` 改写在本 KO 上实测命中
   （`track=0x7264 adrp=0x72a8 ldr=0x72ac`），`init_cred` 追加与解析成功；
 - `patch_noenforce` 对本 KO 是无操作，不影响加载。
@@ -449,7 +449,7 @@ PATCHED=227 MISSING=0 VERMAGIC=5.10.246-android12-9-00021-gc9ff65e4f0d7-ab158663
 
 ## 7. 风险与未验证项
 
-1. **跨构建版本**：KO 由 v3.3.1 针对 `5.10.252-dirty` GKI 构建，diting 是
+1. **跨构建版本**：KO 由 v3.3.1 针对 `5.10.252-dirty` GKI 构建，garnet / diting 是
    `5.10.246`。KMI 都是 `android12-5.10`，且 KO 的 `__versions` 为空、
    `module_layout` 未被导入，因此 loader 不会做逐符号 CRC 校验；所有导入符号又被
    本表强制成 `SHN_ABS`。主要残余风险是 vendor 内核对某些导出符号/结构体

@@ -155,7 +155,7 @@ The chain then patches the `avd.flags` byte of the AVC node that denies
 `track_throne` rewrite. `ksu_boot.c` loads it with `finit_module`, runs
 `ksud`, and installs the manager. The LKM is not kept anywhere.
 
-### diting-specific offsets
+### Shared garnet / diting 5.10.246 offsets
 
 | Item | Value |
 |---|---|
@@ -188,7 +188,7 @@ commits; the generated `tool/src/exp.c` is 3,309 lines across 42 commits
 
 | Period | Key commits | Development |
 |---|---|---|
-| 2026-12-12 | `e99fdc6` | Initial port: 1,245-line `patch.py` plus 2,363-line `exp.c`; rewrites diting 5.10.246 symbol addresses, `input_dev` offsets, cred/blob/AVC allocation sites, and injects the in-process root command server. |
+| 2026-12-12 | `e99fdc6` | Initial port: 1,245-line `patch.py` plus 2,363-line `exp.c`; rewrites garnet 5.10.246 symbol addresses, `input_dev` offsets, cred/blob/AVC allocation sites, and injects the in-process root command server. |
 | 2026-12-16 | `5467eb9` | KernelSU-Next v3.4.2 support, `GRANT_ROOT` before userspace install/late-load, and four extra symbols; generator grows to 1,278 lines. |
 | 2026-12-17–18 | `3cdb42d`, `24c146d`, `8ff171e`, `75d365a`, `fce4e8f`, `e73e7ef`, `8d6ade8`, `c90e51d`, `456e917`, `7349938`, `9ba1d50` | Spray draining before writes and 16384/1200 defaults, `--cpu` range/list bitmask affinity inherited by the child, all-CPU trace reads with deduplicated cred pointers, direct `execv` `ksud` loading, four AVC retries, and timing probes; generator reaches 1,582 lines. |
 | 2026-12-19 | `3899689`, `5c86d80`, `6f68e74`, `d4989c0`, `21f90b4`, `9c6878b`, `e4a582d`, `d59f6c2`, `582c484`, `f44377f`, `2501c35`, `b6e31de` | Multi-candidate AVC collection, CPU pinning/single-CPU trace read, regenerated dynamic manager lookup, shorter trace windows, all-candidate sweep and revert, proof-file retention, newest-candidate mode, `--patch-delay`, and `--avc-mode`/`--attempts`; generator reaches 1,799 lines. |
@@ -236,7 +236,7 @@ Screenshot: [`docs/screenshot-success.png`](docs/screenshot-success.png).
 app/                      Android front end (Java, no Gradle)
 docs/                     screenshot
 garnet-docs/              garnet-specific notes, logs, and porting detail
-ksu/                      diting 5.10.246 KernelSU symbol table + report
+ksu/                      garnet-diting 5.10.246 KernelSU symbol table + report
 port/                     offset profile + static port report
 scripts/fetch-assets.sh   build exp/exp-ksu, fetch official KSU v3.3.1 bits
 tool/                     CLI exploit, patch.py, runner

@@ -3,7 +3,7 @@
  "cve": "CVE-2026-99491",
  "release": "5.10.246-android12-9-00021-gc9ff65e4f0d7-ab15866348",
  "arch": "arm64",
- "label": "Redmi K50 Ultra (diting, 22081212C) Xiaomi 5.10.246 vendor kernel - derived from vmlinux .symtab + disassembly, NOT device-verified (all recorded device logs are from garnet)",
+ "label": "Redmi K50 Ultra (diting, 22081212C) Xiaomi 5.10.246 vendor kernel - shared 5.10.246 layout derived from garnet vmlinux .symtab + disassembly, NOT independently verified on diting (all recorded device logs are from garnet)",
  "verified": 0,
  "page_size": 4096,
  "sym_uhid_worker": "0xffffffc00983eaf8",
@@ -153,7 +153,7 @@
  "pm_user_id": 0,
  "ksu_manager": "UNKNOWN",
  "ksu_manager_apk_root": "/data/app",
- "selinux_shell_domain_note": "manager/KO for Android 12 / 5.10 diting not present in reference repo; KO symbol table must be generated from diting kallsyms",
+ "selinux_shell_domain_note": "shared Android 12 / 5.10 5.10.246 release; KO symbol table generated from the garnet kallsyms dump (port/garnet-5.10.246.kallsyms.txt)",
  "ksu_workdir": "/data/local/tmp/cve99491",
  "ksu_module_name": "kernelsu.ko",
  "ksu_ksud_name": "ksud",
@@ -228,7 +228,7 @@
   "c_off_* / kcfi_*": "6.18 anchor/KCFI only; the 5.15 chain's direct-vals write does not use them, and 5.10 uses classic CFI.",
   "input_dev_inhibited_off": "struct input_dev in 5.10.246 has no inhibited field (field added in 5.11); input_handle_event has no inhibited check.",
   "input_handle_events_off": "struct input_handle (5.10) is {private, open, name, dev, handler, d_node, h_node}; there is no events field at +0x28 (that is d_node).",
-  "sym_ihe_default": "6.18 KCFI default-handler symbol; CONFIG_CFI_CLANG on diting is classic CFI, input_handle_event is static and called directly.",
+  "sym_ihe_default": "6.18 KCFI default-handler symbol; CONFIG_CFI_CLANG on this 5.10.246 build is classic CFI, input_handle_event is static and called directly.",
   "rq_layout_anomaly": "Observed struct mutex size is 0x30 on this build (input_dev mutex 0x208..0x238; uhid report_lock 0x1290..0x12c0), which is why selinux_state avc sits at 0x48; only offsets used by the chain are recorded."
  }
 }

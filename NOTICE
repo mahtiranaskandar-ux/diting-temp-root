@@ -1,4 +1,4 @@
-Diting Temp Root — CVE-2026-99491 port to the Redmi K50 Ultra (diting)
+Diting Temp Root — CVE-2026-99491 port to garnet (Redmi Note 13 Pro 5G) and diting (Redmi K50 Ultra)
 Copyright (C) 2026 the diting-temp-root contributors
 License: GPL-2.0-only
 
@@ -22,5 +22,5 @@ official releases at build time. No KernelSU or Shizuku binaries are committed
 to this repository.
 
 The KernelSU symbol table in ksu/ contains symbol names and link-time addresses
-recovered from the device's own kernel (Linux, GPL-2.0). It contains no
+recovered from the garnet 5.10.246 kernel (Linux, GPL-2.0). It contains no
 proprietary firmware or user data.
