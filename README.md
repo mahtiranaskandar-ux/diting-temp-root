@@ -112,8 +112,10 @@ sh tool/run.sh quitroot
 ```
 
 `run.sh` refuses a device other than `diting` or `garnet` and a non-Enforcing
-target. It also refuses a boot that has not settled. Do not run the chain
-twice on the same boot after a failure; reboot first.
+target. It also refuses a boot that has not settled. After a clean failure with
+SELinux still Enforcing, a manual retry on the same boot is allowed; if SELinux
+is not Enforcing or the device panicked/rebooted, reboot and wait for a settled
+boot first.
 
 ## How it works
 
@@ -245,8 +247,8 @@ upstream/CVE-2026-99491/  pristine 5.15 reference used by patch.py (GPL-2.0)
 
 ## Risks and limits
 
-- **Panic risk.** A reclaim miss panics the kernel. There is no retry and no
-  recovery from a hard brick on a locked bootloader.
+- **Panic risk.** A reclaim miss panics the kernel. There is no automatic retry,
+  and there may be no recovery from a hard brick on a locked bootloader.
 - **Exact build only.** The offsets, call sites and KSU symbol table are tied
   to `5.10.246-android12-9-00021-gc9ff65e4f0d7-ab15866348`. A firmware update
   that includes the 5.10.275 fix closes the vulnerability.

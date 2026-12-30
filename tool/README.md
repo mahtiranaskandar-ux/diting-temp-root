@@ -114,11 +114,12 @@ earlier ~90 s attempt panicked. The same CLI accepts `diting` or `garnet`;
 
 ## Safety
 
-- A reclaim miss can panic the device. There is no automatic retry; reboot and
+- A reclaim miss can panic the device. There is no automatic retry. If a run
+  fails cleanly with SELinux still Enforcing on the same boot, a manual retry
+  is allowed; after a panic/reboot or with SELinux not Enforcing, reboot and
   wait for a settled boot before trying again.
 - Never run with SELinux `Permissive`: the setenforce AVC check becomes a
   no-op, and a second run can deadlock the kernel.
-- Do not run the exploit twice on the same boot after a failure.
 - The tool refuses any product other than `diting` or `garnet` and refuses a
   non-Enforcing target.
 

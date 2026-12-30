@@ -1035,8 +1035,10 @@ private fun rootConfirmMessage(ksu: Boolean): String =
     "This runs a kernel use-after-free exploit (CVE-2026-99491) on diting / garnet.\n\n" +
         "- Memory only: no boot/system/vendor writes, gone after reboot.\n" +
         "- A reclaim miss can PANIC/REBOOT the device.\n" +
-        "- There is NO automatic retry. After any failure or if SELinux is not" +
-        " Enforcing, reboot and wait >= 60 s before trying again.\n" +
+        "- There is NO automatic retry. If a run ends cleanly with SELinux still" +
+        " Enforcing on the same boot, a manual retry on that boot is allowed." +
+        " If SELinux is not Enforcing or the device rebooted/panicked, reboot" +
+        " and wait >= 60 s before trying again.\n" +
         "- Requires: diting or garnet, Enforcing, uptime >= 60 s, Shizuku started over ADB.\n\n" +
         (if (ksu) {
             "Variant: full chain + KernelSU late-load (su -c id proof)."

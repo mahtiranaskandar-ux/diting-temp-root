@@ -172,10 +172,12 @@ uploaded on the next Shizuku binder/permission event or app start.
   Nova, including Nova's randomized library filename). Only the KernelSU-Next
   v3.4.2 late-load runs (`newest` and `allcand`) have detailed logs checked in
   here.
-- If a run fails, **reboot**. Do not retry on the same boot; the app does not
-  retry automatically. One observed exception: a same-boot `allcand` retry
-  succeeded after a failed `allcand` attempt (see garnet docs), but that is not
-  a guarantee and a failed reclaim/UAF write can still leave the kernel unsafe.
+- If a run fails, check why first. If it ended cleanly with SELinux still
+  Enforcing on the same boot, a manual retry on that boot is allowed (the app
+  does not retry automatically). If SELinux is not Enforcing, the device
+  panicked/rebooted, or the run timed out/lost the shell, reboot and wait for a
+  settled boot. A failed reclaim/UAF write can still leave the kernel unsafe,
+  even though same-boot retries have succeeded (see garnet docs).
 - A reclaim miss can panic the device. This happened on the first test run at
   ~90 s uptime; the retry on a settled boot succeeded.
 - Never run with SELinux `Permissive`. The setenforce AVC check becomes a

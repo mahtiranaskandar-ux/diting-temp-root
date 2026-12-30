@@ -827,7 +827,9 @@ public final class MainController {
                     + " uptime " + pf.uptime + "s, tracefs/uhid usable.");
         } else {
             append("[-] Preflight FAIL: " + pf.reason);
-            append("[!] Reboot to a clean, settled boot before attempting the exploit.");
+            append("[!] Fix the preflight issue before attempting the exploit;"
+                    + " if SELinux is not Enforcing or the device rebooted/panicked,"
+                    + " reboot to a clean, settled boot first.");
         }
     }
 
@@ -994,8 +996,10 @@ public final class MainController {
         Preflight pf = preflight(ksu);
         if (!pf.ok) {
             append("[-] Preflight FAIL: " + pf.reason);
-            append("[!] Aborting without touching the kernel. Reboot to a clean,"
-                    + " settled boot before trying again.");
+            append("[!] Aborting without touching the kernel. Fix the preflight"
+                    + " issue before retrying; if SELinux is not Enforcing or the"
+                    + " device rebooted/panicked, reboot to a clean, settled boot"
+                    + " first.");
             writeMarker("DONE aborted-preflight " + now());
             return;
         }
@@ -1244,10 +1248,18 @@ public final class MainController {
             } else {
                 append("[X] FAILED: no valid uid 0 proof"
                         + (post.enforcing ? "" : " (and SELinux is not Enforcing)") + ".");
-                append("[!] Do not retry on this boot. Reboot, wait for"
-                        + " boot_completed=1 and >= 60 s uptime, then try once.");
+                if (post.enforcing) {
+                    append("[!] The run ended cleanly and SELinux is still Enforcing"
+                            + " on the same boot; a manual retry on this boot is"
+                            + " allowed (there is no automatic retry).");
+                } else {
+                    append("[!] Do not retry on this boot while SELinux is not"
+                            + " Enforcing. Reboot, wait for boot_completed=1 and"
+                            + " >= 60 s uptime, then try once.");
+                }
                 saveLastOutput(lastProofDump);
-                writeMarker("DONE failed " + now());
+                writeMarker("DONE failed" + (post.enforcing ? "-clean" : "-permissive")
+                        + " " + now());
             }
         } catch (Throwable t) {
             saveLastOutput(lastProofDump);
@@ -1767,10 +1779,24 @@ public final class MainController {
             writeMarker("ACKNOWLEDGED " + now());
         } else if (text.startsWith("DONE success")) {
             append("[*] last completed run: " + text);
-        } else if (text.startsWith("DONE")) {
+        } else if (text.startsWith("DONE failed-clean")) {
             append("[!] The previous run ended without success: " + text);
-            append("[!] Do not retry on that boot; reboot and wait for a settled"
-                    + " boot (SELinux Enforcing, uptime >= 60 s).");
+            append("[!] It ended cleanly with SELinux still Enforcing on the same"
+                    + " boot; a manual retry on this boot is allowed. Reboot if"
+                    + " SELinux is not Enforcing or the device is not stable.");
+            appendLastOutput();
+            writeMarker("ACKNOWLEDGED " + now());
+        } else if (text.startsWith("DONE aborted-preflight")
+                || text.startsWith("DONE invalid-params")) {
+            append("[!] The previous run did not start or had invalid params: " + text);
+            append("[!] Fix the issue and retry; reboot first if SELinux is not"
+                    + " Enforcing or the device panicked/rebooted.");
+            appendLastOutput();
+            writeMarker("ACKNOWLEDGED " + now());
+        } else if (text.startsWith("DONE")) {
+            append("[!] The previous run did not end cleanly: " + text);
+            append("[!] Treat that attempt as FAILED. Reboot and wait for a settled"
+                    + " boot (SELinux Enforcing, uptime >= 60 s) before retrying.");
             appendLastOutput();
             writeMarker("ACKNOWLEDGED " + now());
         }
