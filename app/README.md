@@ -174,7 +174,10 @@ uploaded on the next Shizuku binder/permission event or app start.
   here.
 - If a run fails, check why first. If it ended cleanly with SELinux still
   Enforcing on the same boot, a manual retry on that boot is allowed (the app
-  does not retry automatically). If SELinux is not Enforcing, the device
+  does not retry automatically). The last-run marker stores the boot_id of a
+  clean failure, and the startup message compares it with the current boot_id;
+  the actual Run preflight still verifies the boot, SELinux and uptime. If
+  SELinux is not Enforcing, the device
   panicked/rebooted, or the run timed out/lost the shell, reboot and wait for a
   settled boot. A failed reclaim/UAF write can still leave the kernel unsafe,
   even though same-boot retries have succeeded (see garnet docs).

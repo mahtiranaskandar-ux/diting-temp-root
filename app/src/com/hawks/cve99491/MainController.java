@@ -1258,8 +1258,11 @@ public final class MainController {
                             + " >= 60 s uptime, then try once.");
                 }
                 saveLastOutput(lastProofDump);
-                writeMarker("DONE failed" + (post.enforcing ? "-clean" : "-permissive")
-                        + " " + now());
+                String marker = "DONE failed" + (post.enforcing ? "-clean" : "-permissive")
+                        + " " + now();
+                if (post.enforcing && post.bootSame && !pf.bootId.isEmpty())
+                    marker += " boot=" + pf.bootId;
+                writeMarker(marker);
             }
         } catch (Throwable t) {
             saveLastOutput(lastProofDump);
@@ -1753,6 +1756,46 @@ public final class MainController {
         }
     }
 
+    private static String readBootIdNow() {
+        FileInputStream in = null;
+        try {
+            in = new FileInputStream("/proc/sys/kernel/random/boot_id");
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[128];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                out.write(buf, 0, n);
+                if (out.size() > 256) break;
+            }
+            String s = new String(out.toByteArray(), StandardCharsets.UTF_8).trim();
+            int nl = s.indexOf('\n');
+            if (nl >= 0) s = s.substring(0, nl).trim();
+            return s;
+        } catch (Throwable ignored) {
+            return "";
+        } finally {
+            if (in != null) {
+                try {
+                    in.close();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    private static String markerBootId(String marker) {
+        int i = marker.indexOf(" boot=");
+        if (i < 0) return "";
+        int start = i + " boot=".length();
+        int end = start;
+        while (end < marker.length()) {
+            char c = marker.charAt(end);
+            if (c == ' ' || c == '\t' || c == '\n' || c == '\r') break;
+            end++;
+        }
+        return marker.substring(start, end).trim();
+    }
+
     private void checkPreviousRun() {
         File f = markerFile();
         if (!f.isFile()) return;
@@ -1781,9 +1824,36 @@ public final class MainController {
             append("[*] last completed run: " + text);
         } else if (text.startsWith("DONE failed-clean")) {
             append("[!] The previous run ended without success: " + text);
-            append("[!] It ended cleanly with SELinux still Enforcing on the same"
-                    + " boot; a manual retry on this boot is allowed. Reboot if"
-                    + " SELinux is not Enforcing or the device is not stable.");
+            String markerBoot = markerBootId(text);
+            String currentBoot = readBootIdNow();
+            if (!markerBoot.isEmpty() && !currentBoot.isEmpty()) {
+                if (markerBoot.equals(currentBoot)) {
+                    append("[!] It ended cleanly with SELinux still Enforcing on the"
+                            + " same boot (" + markerBoot + "); a manual retry on this"
+                            + " boot is allowed. Reboot if SELinux is not Enforcing or"
+                            + " the device is not stable.");
+                } else {
+                    append("[!] That clean failure was on a previous boot ("
+                            + markerBoot + "); the current boot is " + currentBoot + ".");
+                    append("[!] The old attempt is historical. Retry only after the"
+                            + " normal preflight passes on this boot (SELinux"
+                            + " Enforcing, uptime >= 60s); reboot if the current boot"
+                            + " is not stable.");
+                }
+            } else if (!markerBoot.isEmpty()) {
+                append("[!] That clean failure was recorded for boot " + markerBoot
+                        + " with SELinux Enforcing, but the current boot_id could not"
+                        + " be read here.");
+                append("[!] The Run preflight will verify the current boot, SELinux"
+                        + " and uptime before any retry; reboot if SELinux is not"
+                        + " Enforcing or the device is not stable.");
+            } else {
+                append("[!] The marker has no boot_id (older app version), so the"
+                        + " same-boot claim cannot be verified.");
+                append("[!] The Run preflight will verify the current boot, SELinux"
+                        + " and uptime before any retry; reboot first if SELinux is"
+                        + " not Enforcing or the device is not stable.");
+            }
             appendLastOutput();
             writeMarker("ACKNOWLEDGED " + now());
         } else if (text.startsWith("DONE aborted-preflight")
