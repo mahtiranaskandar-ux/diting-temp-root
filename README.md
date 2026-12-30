@@ -77,13 +77,12 @@ The rootserver and the KernelSU module both live only in RAM.
 
 ## Quick start — Android app
 
-A historical debug-signed build is available from the
-[v1.0.0 release](https://github.com/KrisTHL181/diting-temp-root/releases/tag/v1.0.0)
-(SHA-256 `15a627f2808e48a5e50f8e00e098bac56be23e85db22311649e85b58f60440f6`).
-Current builds produce `GarnetDitingTempRoot.apk`.
+Prebuilt debug-signed APK:
+[GarnetDitingTempRoot.apk](https://github.com/mahtiranaskandar-ux/diting-temp-root/releases/download/v2.0.0/GarnetDitingTempRoot.apk)
+from the [v2.0.0 release](https://github.com/mahtiranaskandar-ux/diting-temp-root/releases/tag/v2.0.0).
 
 ```sh
-git clone https://github.com/KrisTHL181/diting-temp-root.git
+git clone https://github.com/mahtiranaskandar-ux/diting-temp-root.git
 cd diting-temp-root
 
 export ANDROID_SDK=$HOME/Android/Sdk

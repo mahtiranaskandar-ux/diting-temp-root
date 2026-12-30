@@ -9,6 +9,8 @@ on:
       - feat/trace-verified-reclaim-avc-miuix
       - feat/dynamic-manager-runtime-ko
       - main
+    tags:
+      - "v*"
   pull_request:
     branches:
       - main
@@ -130,10 +132,10 @@ jobs:
           retention-days: 30
 
   prerelease:
-    name: Create Pre-release
+    name: Create Release
     needs: build-apk
     runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/feat/support-garnet' && github.event_name == 'push'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/feat/support-garnet' || startsWith(github.ref, 'refs/tags/v'))
     permissions:
       contents: write
     steps:
@@ -156,6 +158,7 @@ jobs:
           cat sha256sum.txt
 
       - name: Update nightly tag
+        if: github.ref == 'refs/heads/feat/support-garnet'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -164,22 +167,33 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Remove stale release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'garnet-nightly' }}
+        run: |
+          gh release delete-asset "$RELEASE_TAG" DitingTempRoot.apk --yes 2>/dev/null || true
+          gh release delete-asset "$RELEASE_TAG" GarnetDitingTempRoot.apk --yes 2>/dev/null || true
+          gh release delete-asset "$RELEASE_TAG" sha256sum.txt --yes 2>/dev/null || true
+
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: garnet-nightly
-          name: "Diting Temp Root — Garnet Nightly"
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'garnet-nightly' }}
+          name: ${{ startsWith(github.ref, 'refs/tags/v') && format('Garnet/Diting Temp Root {0}', github.ref_name) || 'Garnet/Diting Temp Root — Nightly' }}
           body: |
-            Automated build with **garnet** support.
+            Automated build with **garnet** and **diting** support.
 
             - Commit: `${{ github.sha }}`
             - Branch: `${{ github.ref_name }}`
+            - APK: `GarnetDitingTempRoot.apk`
 
             ### Install
             ```sh
             adb install -r GarnetDitingTempRoot.apk
             ```
-          prerelease: true
+          prerelease: ${{ !startsWith(github.ref, 'refs/tags/v') }}
           files: release-files/*
           fail_on_unmatched_files: true
         env:
