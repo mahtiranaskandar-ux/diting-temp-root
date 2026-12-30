@@ -1592,7 +1592,7 @@ static int direct_uaf_write_ex("""
 
     # diting KSU symbol table / module defaults (REPORT section 6.3).
     syms_old = '"/data/local/tmp/ko-syms-5.15.178.txt"'
-    syms_new = '"/data/local/tmp/ko-syms-5.10.246-diting.txt"'
+    syms_new = '"/data/local/tmp/ko-syms-5.10.246-garnet-diting.txt"'
     if text.count(syms_old) != 2:
         die("exp syms default occurrences: %d" % text.count(syms_old))
     text = text.replace(syms_old, syms_new)
@@ -1600,7 +1600,7 @@ static int direct_uaf_write_ex("""
     usage_old = r'''        "  Needs /data/local/tmp/ksu-a13.ko and the 5.15.178 symbol table\n"
         "  (default /data/local/tmp/ko-syms-5.15.178.txt, --syms overrides).\n",'''
     usage_new = r'''        "  Needs /data/local/tmp/ksu-a12.ko and the 5.10.246 symbol table\n"
-        "  (default /data/local/tmp/ko-syms-5.10.246-diting.txt, --syms overrides).\n",'''
+        "  (default /data/local/tmp/ko-syms-5.10.246-garnet-diting.txt, --syms overrides).\n",'''
     if text.count(usage_old) != 1:
         die("exp usage block not found")
     text = text.replace(usage_old, usage_new)
@@ -4832,7 +4832,7 @@ b_report:
     kp = os.path.join(DST, "ksu_boot.c")
     k = open(kp).read()
     kold = '#define KSU_SYMS_DEFAULT "/data/local/tmp/ko-syms-5.15.178.txt"'
-    knew = '#define KSU_SYMS_DEFAULT "/data/local/tmp/ko-syms-5.10.246-diting.txt"'
+    knew = '#define KSU_SYMS_DEFAULT "/data/local/tmp/ko-syms-5.10.246-garnet-diting.txt"'
     if k.count(kold) != 1:
         die("ksu_boot syms default not found")
     k = k.replace(kold, knew)

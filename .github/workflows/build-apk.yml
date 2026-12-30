@@ -80,7 +80,7 @@ jobs:
           cp -f tool/build/exp      app/assets/exp
           cp -f tool/build/exp-ksu  app/assets/exp-ksu
           chmod 755 app/assets/exp app/assets/exp-ksu
-          cp -f ksu/ko_syms_5.10.246-diting.txt app/assets/ko-syms-5.10.246-diting.txt
+          cp -f ksu/ko_syms_5.10.246-garnet-diting.txt app/assets/ko-syms-5.10.246-garnet-diting.txt
           test -f app/assets/kallsyms/garnet-5.10.246.kallsyms.txt.gz
           ls -la app/assets/ app/assets/kallsyms/
 
@@ -91,7 +91,7 @@ jobs:
           import gzip, hashlib
           from pathlib import Path
           assets = Path("app/assets")
-          for f in ("exp", "exp-ksu", "ko-syms-5.10.246-diting.txt",
+          for f in ("exp", "exp-ksu", "ko-syms-5.10.246-garnet-diting.txt",
                     "kallsyms/garnet-5.10.246.kallsyms.txt.gz"):
               p = assets / f
               assert p.is_file() and p.stat().st_size > 0, f"missing or empty asset: {p}"

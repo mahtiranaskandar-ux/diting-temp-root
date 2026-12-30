@@ -4,7 +4,7 @@ Update the static KernelSU fallback symbol table from a manager release LKM.
 
 Managers and their modules are discovered/extracted at runtime by the app, so
 no manager APK, libksud.so, kernelsu.ko or manager-update assets need to be
-uploaded.  This helper only keeps ksu/ko_syms_5.10.246-diting.txt current as a
+uploaded.  This helper only keeps ksu/ko_syms_5.10.246-garnet-diting.txt current as a
 fallback if dynamic symbol building fails.
 
 Inputs (env):
@@ -14,7 +14,7 @@ Inputs (env):
 Actions:
   1. download LKM, verify SHA-256
   2. parse LKM undefined symbols (readelf -sW)
-  3. compare against ksu/ko_syms_5.10.246-diting.txt
+  3. compare against ksu/ko_syms_5.10.246-garnet-diting.txt
   4. for each missing symbol, look up its link-time address in
      port/garnet-5.10.246.kallsyms.txt and append to ko_syms
 """
@@ -24,7 +24,7 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-KO_SYMS = ROOT / "ksu" / "ko_syms_5.10.246-diting.txt"
+KO_SYMS = ROOT / "ksu" / "ko_syms_5.10.246-garnet-diting.txt"
 KALLSYMS = ROOT / "port" / "garnet-5.10.246.kallsyms.txt"
 LKM_PATH = Path("/tmp/kernelsu.ko")
 

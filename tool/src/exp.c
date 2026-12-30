@@ -2013,7 +2013,7 @@ static void ksu_child_stage(void) {
     setenv("KSUD_MODE", ksm, 1);
     if (!syms[0])
         snprintf(syms, sizeof syms, "%s",
-                 "/data/local/tmp/ko-syms-5.10.246-diting.txt");
+                 "/data/local/tmp/ko-syms-5.10.246-garnet-diting.txt");
     setvbuf(stdout, NULL, _IONBF, 0);
     printf("KSU mode=%s slide=%#llx\n", mode, slide);
     (void)fsync(1);
@@ -3020,7 +3020,7 @@ static void usage(const char *p) {
         "  discovery, direct vals[] credential patch, AVC-setenforce grant,\n"
         "  patched kernelsu.ko load, ksud install and GRANT_ROOT.\n"
         "  Needs /data/local/tmp/ksu-a12.ko and the 5.10.246 symbol table\n"
-        "  (default /data/local/tmp/ko-syms-5.10.246-diting.txt, --syms overrides).\n",
+        "  (default /data/local/tmp/ko-syms-5.10.246-garnet-diting.txt, --syms overrides).\n",
         p);
 }
 
@@ -3293,7 +3293,7 @@ int main(int argc, char **argv) {
     struct avc_sched_entry avc_sched[32];
     int avc_sched_n = 0;
     int cpu = 1;  /* bitmask; default CPU0 */
-    const char *syms = "/data/local/tmp/ko-syms-5.10.246-diting.txt";
+    const char *syms = "/data/local/tmp/ko-syms-5.10.246-garnet-diting.txt";
 
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--spray")) {

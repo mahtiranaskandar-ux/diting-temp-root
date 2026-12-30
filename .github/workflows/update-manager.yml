@@ -47,13 +47,13 @@ jobs:
       - name: Show diff
         run: |
           git diff --stat || true
-          git diff -- ksu/ko_syms_5.10.246-diting.txt | head -80 || true
+          git diff -- ksu/ko_syms_5.10.246-garnet-diting.txt | head -80 || true
 
       - name: Commit & push
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add ksu/ko_syms_5.10.246-diting.txt
+          git add ksu/ko_syms_5.10.246-garnet-diting.txt
           if git diff --cached --quiet; then
             echo "No changes"
             exit 0

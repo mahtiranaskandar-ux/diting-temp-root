@@ -94,7 +94,7 @@ public final class MainController {
     private static final String RS_STATUS = "/data/local/tmp/cve99491.cmd.status";
     private static final String KO_DEV = "/data/local/tmp/ksu-a12.ko";
     private static final String KO_PATCHED_DEV = "/data/local/tmp/ksu-patched.ko";
-    private static final String SYMS_STATIC_DEV = "/data/local/tmp/ko-syms-5.10.246-diting.txt";
+    private static final String SYMS_STATIC_DEV = "/data/local/tmp/ko-syms-5.10.246-garnet-diting.txt";
     private static final String SYMS_DYN_DEV = "/data/local/tmp/ko-syms-dynamic.txt";
     private static final String LIBKSUD_DEV = "/data/local/tmp/libksud.so";
     private static final int PERM_REQUEST = 99491;
@@ -900,7 +900,7 @@ public final class MainController {
                 } else {
                     append("[!] falling back to bundled static symbol table");
                     ShizukuShell.pushAsset(context.getAssets(),
-                            "ko-syms-5.10.246-diting.txt", SYMS_STATIC_DEV, 0644,
+                            "ko-syms-5.10.246-garnet-diting.txt", SYMS_STATIC_DEV, 0644,
                             this::append);
                     symsPath = SYMS_STATIC_DEV;
                 }

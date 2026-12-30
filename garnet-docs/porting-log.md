@@ -47,10 +47,11 @@ Ported the public 5.15 wacom/uhid chain to the 5.10.246 build (released under th
   has no DWARF/BTF, so structure field offsets remain the shared 5.10.246
   layout rather than an independent garnet type derivation; the 2026-12-12
   garnet device run confirms the chain works with those values.
-- `ksu/ko_syms_5.10.246-diting.txt` stays the single shared symbol-table asset
-  because `app/build.sh`'s `SYMS_SHA`, `scripts/fetch-assets.sh`, `tool/run.sh`
-  and CI bake that path; renaming it would break those contracts. Details and
-  limits are in [`garnet-5.10.246.md`](garnet-5.10.246.md). The
+- `ksu/ko_syms_5.10.246-garnet-diting.txt` is the single symbol-table asset
+  (renamed to include the garnet target for explicit provenance), with
+  `app/build.sh`, the app asset name, `scripts/fetch-assets.sh`,
+  `scripts/update-manager.py`, `tool/run.sh`, and CI workflows updated together.
+  Details and limits are in [`garnet-5.10.246.md`](garnet-5.10.246.md). The
   2026-12-12 on-device success and panic/reboot logs are all from garnet.
 
 ### 3. KernelSU-Next v3.4.2, symbol growth, loader and manager selection

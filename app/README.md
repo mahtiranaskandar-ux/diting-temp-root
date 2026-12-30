@@ -38,7 +38,7 @@ the APK to `app/DitingTempRoot.apk`. Generated assets live under `app/assets/`
 (ignored by git) and are prepared by
 [`../scripts/fetch-assets.sh`](../scripts/fetch-assets.sh): `exp`/`exp-ksu`
 are built by `tool/build.sh`, the static fallback symbol table comes from
-`ksu/ko_syms_5.10.246-diting.txt`, and
+`ksu/ko_syms_5.10.246-garnet-diting.txt`, and
 `app/assets/kallsyms/garnet-5.10.246.kallsyms.txt.gz` is tracked in git. No
 manager APK, `libksud.so`, `kernelsu.ko` or `manifest.json` is bundled;
 managers are discovered from installed packages at runtime. Gradle also embeds
@@ -134,7 +134,7 @@ one tap.
    plus `init_cred`. It resolves them against the bundled kallsyms and any
    non-zero live `/proc/kallsyms` entries, logs newly added symbols, and aborts
    before the exploit if any required symbol is still missing. The bundled
-   `ko-syms-5.10.246-diting.txt` is used only as a fallback if dynamic building
+   `ko-syms-5.10.246-garnet-diting.txt` is used only as a fallback if dynamic building
    itself fails. It then runs `exp-ksu` with the stored Run params (CPU,
    spray/spread, patch delay, AVC mode/schedule, attempts, ksud mode, and
    `--syms /data/local/tmp/ko-syms-dynamic.txt`), then checks `boot_id`,

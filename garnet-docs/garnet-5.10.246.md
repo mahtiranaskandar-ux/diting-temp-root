@@ -3,7 +3,8 @@
 This page records the `garnet` target alongside the existing diting target.
 The app preflight and `tool/run.sh` accept `ro.product.device` `diting` or
 `garnet`, and refuse any other product. The app and CLI still use the shared
-kernel asset name `ko-syms-5.10.246-diting.txt`; see
+kernel asset name `ko-syms-5.10.246-garnet-diting.txt` (the table was renamed
+to make its garnet provenance explicit); see
 [Shared symbol assets](#shared-symbol-assets) below.
 
 **Status:** the garnet device gate is accepted, the checked-in garnet
@@ -67,7 +68,7 @@ Run against the checked-in garnet kallsyms dump and the garnet
 | Check | Result |
 |---|---|
 | Symbol addresses in `diting-5.10.246.profile.json` (`sym_*`) found at the same address in the garnet dump | 13 / 13 |
-| Entries in `ksu/ko_syms_5.10.246-diting.txt` found at the same address in the garnet dump | 275 / 275 |
+| Entries in `ksu/ko_syms_5.10.246-garnet-diting.txt` found at the same address in the garnet dump | 275 / 275 |
 | `cred_jar` symbol address (ELF and kallsyms) | `0xffffffc00a9a1f58` |
 | `cred_init` cache creation size / `cred_jar` | `0xa8` bytes (168) |
 | `prepare_creds` allocation call (`0xffffffc008185838`) -> return site | `0xffffffc00818585c`, low21 `0x18585c` = `cred_site_low21` |
@@ -287,7 +288,7 @@ App commit `606471ef95be8327b2f806856f41b0fdc88d55a0`
 | Manager / assets | App selected `com.rifsxd.ksunext`, extracted `lib/arm64-v8a/libksud.so` (8,924,688 bytes), and pushed `exp-ksu`, `ksu-a12.ko`, symbol table, `ksu-pkg.txt`, and `libksud.so` with SHA-256 checks passed |
 | First tap | Preflight blocked with `Shizuku permission is not granted` — aborted before any kernel touch |
 | Permission + preflight | `Check` requested Shizuku permission and got `GRANTED`; next preflight passed with boot `0743f9a8-eb8a-4bcd-8dbe-e331771e01ea`, uptime 127 s, SELinux Enforcing |
-| Command | `exp-ksu --spread 16384 1200 --cpu 0-7 --patch-delay 30 --avc-mode newest --attempts 4 --ksud-mode late-load --syms /data/local/tmp/ko-syms-5.10.246-diting.txt` |
+| Command | `exp-ksu --spread 16384 1200 --cpu 0-7 --patch-delay 30 --avc-mode newest --attempts 4 --ksud-mode late-load --syms /data/local/tmp/ko-syms-5.10.246-garnet-diting.txt` |
 | Leak / credentials | `worker.func = 0xffffffd79d83eaf8`, slide `0x1794000000`; all-CPU trace produced 2 cred candidates; euid oracle hit candidate 1/2 on try 1 |
 | AVC | `newest` mode with 1 candidate; round 1 succeeded after 77 ms (AVC total 2718 ms); shell `setenforce` granted |
 | KernelSU LKM | `PATCHED=243 MISSING=0 VERMAGIC=5.10.246-android12-9-00021-gc9ff65e4f0d7-ab15866348 SMP preempt mod_unload modversions aarch64`; `[ksu] finit_module=0 errno=0 enforce=1`; module live |
@@ -358,7 +359,7 @@ Notes:
 Both runs used app commit `7a989aa39aea7bb8854182b6ba241eac0aaea7b3`
 (`[*] App commit: 7a989aa39aea`), official KernelSU manager
 `me.weishu.kernelsu` installed at `v3.3.2`, `--avc-mode newest`,
-`--ksud-mode late-load`, and `--syms /data/local/tmp/ko-syms-5.10.246-diting.txt`.
+`--ksud-mode late-load`, and `--syms /data/local/tmp/ko-syms-5.10.246-garnet-diting.txt`.
 Both were fresh boots with SELinux `Enforcing`, and no panic/reboot occurred.
 The `PATCHED=237 MISSING=0` count differs from the 243 symbols used with
 KernelSU-Next v3.4.2; vermagic still matched and the module loaded live.
@@ -452,12 +453,14 @@ Why run B matters:
 
 ## Shared symbol assets
 
-`ksu/ko_syms_5.10.246-diting.txt` remains the single symbol table used by
+`ksu/ko_syms_5.10.246-garnet-diting.txt` is the single symbol table used by
 `app/build.sh`, `scripts/fetch-assets.sh`, the app asset
-`assets/ko-syms-5.10.246-diting.txt`, `tool/run.sh`, and the CI workflows.
-All 275 entries resolve at identical addresses in the garnet dump, and
-renaming the asset would break that pipeline and `SYMS_SHA` contract. The
-garnet-specific artifacts are the kallsyms dump, profile, and this note.
+`assets/ko-syms-5.10.246-garnet-diting.txt`, `tool/run.sh`, the CI workflows,
+and `scripts/update-manager.py`. All 275 entries resolve at identical addresses
+in the garnet dump. The asset was renamed to carry the garnet target
+explicitly, with every consumer and `SYMS_SHA` source updated in the same
+change. The garnet-specific artifacts are the kallsyms dump, profile, and
+this note.
 
 ## Running
 

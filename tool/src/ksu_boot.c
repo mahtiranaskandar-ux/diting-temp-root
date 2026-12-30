@@ -40,7 +40,7 @@
 extern int ko_patch_cli(int argc, char **argv);
 
 #define KSU_WORKDIR      "/data/local/tmp"
-#define KSU_SYMS_DEFAULT "/data/local/tmp/ko-syms-5.10.246-diting.txt"
+#define KSU_SYMS_DEFAULT "/data/local/tmp/ko-syms-5.10.246-garnet-diting.txt"
 #define KSU_KO_DEFAULT   "/data/local/tmp/ksu-a12.ko"
 #define KSU_KO_PATCHED   "/data/local/tmp/ksu-patched.ko"
 #define KSU_KSud         "/data/adb/ksud"

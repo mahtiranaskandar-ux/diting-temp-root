@@ -2,13 +2,13 @@
 
 > **当前状态说明**：本文记录最初的 KernelSU 官方 v3.3.1 移植阶段（226 个未定义
 > 符号 + `init_cred`，共 227 行，KO/APK 的 SHA-256 和解析过程均针对 v3.3.1）。
-> 当前运行时已迁移到 KernelSU-Next v3.4.2，`ko_syms_5.10.246-diting.txt` 已扩充为
+> 当前运行时已迁移到 KernelSU-Next v3.4.2，`ko_syms_5.10.246-garnet-diting.txt` 已扩充为
 > 275 条（由多管理器任务自动补入 BakaSU 等管理器所需符号；所有 275 条在 diting 与
 > garnet 的 kallsyms 中均解析到相同地址），`scripts/fetch-assets.sh` 和
 > `app/build.sh` 的固定 URL/SHA-256 也已改为 v3.4.2。下文的数量、下载链接与验证
 > 结果仅适用于 v3.3.1 初始阶段，不应作为当前 v3.4.2 运行时资产的校验依据。
 
-> 注：本文是符号表生成阶段的技术记录；`work/`、`artifacts/` 与下载的二进制未随仓库分发。符号表本身在 `ko_syms_5.10.246-diting.txt`。
+> 注：本文是符号表生成阶段的技术记录；`work/`、`artifacts/` 与下载的二进制未随仓库分发。符号表本身在 `ko_syms_5.10.246-garnet-diting.txt`。
 
 生成对象：Redmi K50 Ultra（diting），内核
 `5.10.246-android12-9-00021-gc9ff65e4f0d7-ab15866348`，KMI `android12-5.10`。
@@ -344,7 +344,7 @@
 `main()` 包装，用宿主 gcc 编译；对 `work/patchtest/in.ko`（KO 副本）执行：
 
 ```
-ko_patch in.ko out.ko ko_syms_5.10.246-diting.txt 0x200000 5.10.246-android12-9-00021-gc9ff65e4f0d7-ab15866348
+ko_patch in.ko out.ko ko_syms_5.10.246-garnet-diting.txt 0x200000 5.10.246-android12-9-00021-gc9ff65e4f0d7-ab15866348
 ```
 
 结果：
@@ -376,7 +376,7 @@ PATCHED=227 MISSING=0 VERMAGIC=5.10.246-android12-9-00021-gc9ff65e4f0d7-ab158663
 
 | 文件 | 设备路径 | 说明 |
 |---|---|---|
-| 本目录 `ko_syms_5.10.246-diting.txt` | `/data/local/tmp/ko-syms-5.10.246-diting.txt` | exp/ksu_boot 的 `--syms` / 默认 syms |
+| 本目录 `ko_syms_5.10.246-garnet-diting.txt` | `/data/local/tmp/ko-syms-5.10.246-garnet-diting.txt` | exp/ksu_boot 的 `--syms` / 默认 syms |
 | 本目录 `lkm-aarch64-android12-5.10_kernelsu.ko` | `/data/local/tmp/ksu-a12.ko` | 未打补丁的原始 KO；运行时由 `ko_patch` 按当次 slide 生成 |
 | （运行时生成） | `/data/local/tmp/ksu-patched.ko` | `KSU_KO_PATCHED`，保持默认即可 |
 
@@ -388,7 +388,7 @@ PATCHED=227 MISSING=0 VERMAGIC=5.10.246-android12-9-00021-gc9ff65e4f0d7-ab158663
 
 ```c
 - #define KSU_SYMS_DEFAULT "/data/local/tmp/ko-syms-5.15.178.txt"
-+ #define KSU_SYMS_DEFAULT "/data/local/tmp/ko-syms-5.10.246-diting.txt"
++ #define KSU_SYMS_DEFAULT "/data/local/tmp/ko-syms-5.10.246-garnet-diting.txt"
 - #define KSU_KO_DEFAULT   "/data/local/tmp/ksu-a13.ko"
 + #define KSU_KO_DEFAULT   "/data/local/tmp/ksu-a12.ko"
 ```
@@ -405,7 +405,7 @@ PATCHED=227 MISSING=0 VERMAGIC=5.10.246-android12-9-00021-gc9ff65e4f0d7-ab158663
 ### 6.3 `exp.c` 需要改的默认路径/文案
 
 - 默认 syms（约第 999 行与第 1733 行）：
-  `/data/local/tmp/ko-syms-5.15.178.txt` → `/data/local/tmp/ko-syms-5.10.246-diting.txt`
+  `/data/local/tmp/ko-syms-5.15.178.txt` → `/data/local/tmp/ko-syms-5.10.246-garnet-diting.txt`
 - usage/帮助文案（约第 1672–1673 行）同步改成 diting 的 KO/syms 名称。
 - 头部注释（约第 51–52 行）可改成 `android12-5.10_kernelsu.ko`（仅注释）。
 
@@ -431,10 +431,10 @@ PATCHED=227 MISSING=0 VERMAGIC=5.10.246-android12-9-00021-gc9ff65e4f0d7-ab158663
 
 ```make
 - KSU_SYMS := $(SRC)/ko_syms_5.15.178.txt
-+ KSU_SYMS := $(SRC)/ko_syms_5.10.246-diting.txt
++ KSU_SYMS := $(SRC)/ko_syms_5.10.246-garnet-diting.txt
 ...
 - $(ADB) push $(KSU_SYMS) $(DEVICE_DIR)/ko-syms-5.15.178.txt
-+ $(ADB) push $(KSU_SYMS) $(DEVICE_DIR)/ko-syms-5.10.246-diting.txt
++ $(ADB) push $(KSU_SYMS) $(DEVICE_DIR)/ko-syms-5.10.246-garnet-diting.txt
 ```
 
 另需把 KO 推成 `/data/local/tmp/ksu-a12.ko`（Makefile 目前没有 KO 的 push 规则）。

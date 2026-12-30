@@ -94,10 +94,10 @@ print(f"[+] manifest package_name={pkg}")
           fi
           cp -f tool/build/exp app/assets/exp
           cp -f tool/build/exp-ksu app/assets/exp-ksu
-          cp -f ksu/ko_syms_5.10.246-diting.txt app/assets/ko-syms-5.10.246-diting.txt
+          cp -f ksu/ko_syms_5.10.246-garnet-diting.txt app/assets/ko-syms-5.10.246-garnet-diting.txt
           chmod 755 app/assets/exp app/assets/exp-ksu app/assets/libksud.so
           ls -la app/assets/
-          sha256sum app/assets/ksu-a12.ko app/assets/libksud.so app/assets/ko-syms-5.10.246-diting.txt
+          sha256sum app/assets/ksu-a12.ko app/assets/libksud.so app/assets/ko-syms-5.10.246-garnet-diting.txt
 
       - name: Check and auto-add missing ko-syms
         id: ko_syms
@@ -108,7 +108,7 @@ print(f"[+] manifest package_name={pkg}")
           from pathlib import Path
 
           lkm = Path("app/assets/ksu-a12.ko")
-          syms_path = Path("ksu/ko_syms_5.10.246-diting.txt")
+          syms_path = Path("ksu/ko_syms_5.10.246-garnet-diting.txt")
           kallsyms_path = Path("port/garnet-5.10.246.kallsyms.txt")
 
           out = subprocess.check_output(["readelf", "-sW", str(lkm)], text=True)
@@ -158,14 +158,14 @@ print(f"[+] manifest package_name={pkg}")
           PY
           ADDED=$(cat /tmp/ko_syms_added)
           echo "added=$ADDED" >> $GITHUB_OUTPUT
-          cp -f ksu/ko_syms_5.10.246-diting.txt app/assets/ko-syms-5.10.246-diting.txt
+          cp -f ksu/ko_syms_5.10.246-garnet-diting.txt app/assets/ko-syms-5.10.246-garnet-diting.txt
 
       - name: Update SHAs in app/build.sh
         run: |
           set -euo pipefail
           KO_SHA=$(sha256sum app/assets/ksu-a12.ko | cut -d' ' -f1)
           LIB_SHA=$(sha256sum app/assets/libksud.so | cut -d' ' -f1)
-          SYMS_SHA=$(sha256sum app/assets/ko-syms-5.10.246-diting.txt | cut -d' ' -f1)
+          SYMS_SHA=$(sha256sum app/assets/ko-syms-5.10.246-garnet-diting.txt | cut -d' ' -f1)
           sed -i "s|^KO_SHA=.*|KO_SHA=$KO_SHA|" app/build.sh
           sed -i "s|^LIBKSUD_SHA=.*|LIBKSUD_SHA=$LIB_SHA|" app/build.sh
           sed -i "s|^SYMS_SHA=.*|SYMS_SHA=$SYMS_SHA|" app/build.sh
@@ -177,7 +177,7 @@ print(f"[+] manifest package_name={pkg}")
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add ksu/ko_syms_5.10.246-diting.txt app/build.sh
+          git add ksu/ko_syms_5.10.246-garnet-diting.txt app/build.sh
           if git diff --cached --quiet; then
             echo "no changes"
             exit 0

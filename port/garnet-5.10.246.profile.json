@@ -269,7 +269,7 @@
    "libksud_entry": "lib/arm64-v8a/libksud.so",
    "boot_id": "0743f9a8-eb8a-4bcd-8dbe-e331771e01ea",
    "uptime_s": 127,
-   "argv": "--spread 16384 1200 --cpu 0-7 --patch-delay 30 --avc-mode newest --attempts 4 --ksud-mode late-load --syms /data/local/tmp/ko-syms-5.10.246-diting.txt",
+   "argv": "--spread 16384 1200 --cpu 0-7 --patch-delay 30 --avc-mode newest --attempts 4 --ksud-mode late-load --syms /data/local/tmp/ko-syms-5.10.246-garnet-diting.txt",
    "slide": "0x1794000000",
    "worker_func": "0xffffffd79d83eaf8",
    "cred_candidates": 2,
@@ -305,7 +305,7 @@
     {
      "attempt": 1,
      "uptime_s": 62,
-     "argv": "--spread 16384 1200 --cpu 0-7 --patch-delay 30 --avc-mode allcand --attempts 4 --ksud-mode late-load --syms /data/local/tmp/ko-syms-5.10.246-diting.txt",
+     "argv": "--spread 16384 1200 --cpu 0-7 --patch-delay 30 --avc-mode allcand --attempts 4 --ksud-mode late-load --syms /data/local/tmp/ko-syms-5.10.246-garnet-diting.txt",
      "slide": "0x2bf8000000",
      "worker_func": "0xffffffec0183eaf8",
      "cred_candidates": 3,
@@ -317,7 +317,7 @@
     {
      "attempt": 2,
      "uptime_s": 233,
-     "argv": "--spread 8192 600 --cpu 0-7 --patch-delay 30 --avc-mode allcand --attempts 8 --ksud-mode late-load --syms /data/local/tmp/ko-syms-5.10.246-diting.txt",
+     "argv": "--spread 8192 600 --cpu 0-7 --patch-delay 30 --avc-mode allcand --attempts 8 --ksud-mode late-load --syms /data/local/tmp/ko-syms-5.10.246-garnet-diting.txt",
      "slide": "0x2bf8000000",
      "worker_func": "0xffffffec0183eaf8",
      "cred_candidates": 2,

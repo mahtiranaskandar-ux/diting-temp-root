@@ -59,7 +59,7 @@ final class Ko_symsBuilder {
     }
 
     private static final String ASSET_KALLSYMS_DIR = "kallsyms";
-    private static final String STATIC_SYMS_ASSET = "ko-syms-5.10.246-diting.txt";
+    private static final String STATIC_SYMS_ASSET = "ko-syms-5.10.246-garnet-diting.txt";
 
     private Ko_symsBuilder() {
     }

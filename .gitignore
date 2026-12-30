@@ -39,5 +39,5 @@ app/assets/ksu-a12.ko
 app/assets/libksud.so
 app/assets/exp
 app/assets/exp-ksu
-app/assets/ko-syms-5.10.246-diting.txt
+app/assets/ko-syms-5.10.246-garnet-diting.txt
 *.bak

@@ -16,7 +16,7 @@ fail() {
 
 [ -x "$APP/assets/exp" ] || fail "missing app/assets/exp; run scripts/fetch-assets.sh first"
 [ -x "$APP/assets/exp-ksu" ] || fail "missing app/assets/exp-ksu; run scripts/fetch-assets.sh first"
-[ -f "$APP/assets/ko-syms-5.10.246-diting.txt" ] || fail "missing app/assets/ko-syms-5.10.246-diting.txt"
+[ -f "$APP/assets/ko-syms-5.10.246-garnet-diting.txt" ] || fail "missing app/assets/ko-syms-5.10.246-garnet-diting.txt"
 [ -f "$APP/assets/kallsyms/garnet-5.10.246.kallsyms.txt.gz" ] || fail "missing app/assets/kallsyms/garnet-5.10.246.kallsyms.txt.gz"
 
 cd "$ROOT"

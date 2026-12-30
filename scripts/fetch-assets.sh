@@ -31,9 +31,9 @@ cp -f "$TOOL/build/exp" "$TOOL/build/exp-ksu" "$ASSETS/"
 chmod 755 "$ASSETS/exp" "$ASSETS/exp-ksu"
 
 # Static fallback symbol table (dynamic symbol resolution is preferred).
-[ -f "$KSU/ko_syms_5.10.246-diting.txt" ] \
-    || fail "missing $KSU/ko_syms_5.10.246-diting.txt"
-cp -f "$KSU/ko_syms_5.10.246-diting.txt" "$ASSETS/ko-syms-5.10.246-diting.txt"
+[ -f "$KSU/ko_syms_5.10.246-garnet-diting.txt" ] \
+    || fail "missing $KSU/ko_syms_5.10.246-garnet-diting.txt"
+cp -f "$KSU/ko_syms_5.10.246-garnet-diting.txt" "$ASSETS/ko-syms-5.10.246-garnet-diting.txt"
 
 # The compressed kallsyms file is committed to the repository so the runtime
 # symbol builder works offline without a manager-update branch or network.
@@ -46,5 +46,5 @@ rm -f "$ASSETS/manifest.json" "$ASSETS/ksu-a12.ko" "$ASSETS/libksud.so"
 
 echo "[+] assets ready (managers are discovered at runtime):"
 sha256sum "$ASSETS/exp" "$ASSETS/exp-ksu" \
-    "$ASSETS/ko-syms-5.10.246-diting.txt" \
+    "$ASSETS/ko-syms-5.10.246-garnet-diting.txt" \
     "$ASSETS/kallsyms/garnet-5.10.246.kallsyms.txt.gz"

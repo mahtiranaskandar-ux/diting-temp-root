@@ -34,7 +34,7 @@ pristine 5.15 reference via `patch.py` (every substitution is asserted), then bu
 ## KSU assets
 
 `run.sh ksu` needs a matching LKM (`kernelsu.ko`), its `libksud.so`, and the
-shared 275-entry fallback symbol table (`ksu/ko_syms_5.10.246-diting.txt`) for
+shared 275-entry fallback symbol table (`ksu/ko_syms_5.10.246-garnet-diting.txt`) for
 this exact kernel:
 
 ```sh
@@ -87,7 +87,7 @@ earlier ~90 s attempt panicked. The same CLI accepts `diting` or `garnet`;
 
 - Command: `exp-ksu --spread 16384 1200 --cpu 0-7 --patch-delay 30
   --avc-mode newest --attempts 4 --ksud-mode late-load --syms
-  /data/local/tmp/ko-syms-5.10.246-diting.txt`; manager `com.rifsxd.ksunext`
+  /data/local/tmp/ko-syms-5.10.246-garnet-diting.txt`; manager `com.rifsxd.ksunext`
   (`v3.4.2-412-g637c18ba`) was selected and its `libksud.so` extracted from the
   installed APK, with all asset SHA-256 checks passed.
 - KASLR leak: `worker.func = 0xffffffd79d83eaf8`, slide `0x1794000000`; 2 cred
