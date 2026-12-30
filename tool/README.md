@@ -26,7 +26,7 @@ sh build.sh
 `build.sh` regenerates the shared 5.10.246 diting/garnet source set from the
 pristine 5.15 reference via `patch.py` (every substitution is asserted), then builds:
 
-- `build/exp` — patched chain, KernelSU disabled (`-DDITING_NO_KSU`)
+- `build/exp` — patched chain, KernelSU disabled (`-DNO_KSU`)
 - `build/exp-ksu` — same chain, KernelSU module loader enabled
 - `build/poc` — unmodified wacom UAF PoC
 - `build/leakgen` — patched leak harness (argv validated, poll/IO checked)

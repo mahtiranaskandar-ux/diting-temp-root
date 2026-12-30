@@ -21,7 +21,7 @@ mkdir -p "$OUT"
 CFLAGS="-O2 -g -Wall -Wextra -Wno-unused-parameter -fPIE -fstack-protector-strong"
 LDFLAGS="-pie"
 
-$CC $CFLAGS $LDFLAGS -DDITING_NO_KSU -o "$OUT/exp" \
+$CC $CFLAGS $LDFLAGS -DNO_KSU -o "$OUT/exp" \
     "$SRC/exp.c" "$SRC/ko_patch.c" "$SRC/ksu_boot.c"
 # KSU late-load build: same chain, but the child runs the KernelSU stage.
 $CC $CFLAGS $LDFLAGS -o "$OUT/exp-ksu" \

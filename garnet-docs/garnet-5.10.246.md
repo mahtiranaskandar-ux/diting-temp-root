@@ -187,7 +187,7 @@ modes/hybrid schedule logic are retained.
     (final generated `tool/src/exp.c` SHA-256
     `048c665c43e9452468a2ace3780b0e97dcfcfc3c17e37168b78ca2a8f176176a`), both
     `gcc -fsyntax-only -Wall -Wextra -Wno-unused-parameter` variants pass
-    (only the two pre-existing unused warnings under `DITING_NO_KSU`),
+    (only the two pre-existing unused warnings under `NO_KSU`),
     `git diff --check` is clean, and `direct_uaf_write_ex()` remains
     byte-identical to `ed07bc5`.
 - `aceb0e0` — align hybrid stages with standalone AVC mode behavior:

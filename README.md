@@ -207,15 +207,15 @@ safe modification path is:
 2. Run `python3 tool/patch.py` (twice to confirm idempotency) and check the
    generated `tool/src/exp.c`.
 3. Check syntax with
-   `gcc -fsyntax-only -std=gnu11 -DDITING_NO_KSU -Itool/src tool/src/exp.c tool/src/ko_patch.c tool/src/ksu_boot.c`
-   (omit `-DDITING_NO_KSU` for the `exp-ksu` path).
+   `gcc -fsyntax-only -std=gnu11 -DNO_KSU -Itool/src tool/src/exp.c tool/src/ko_patch.c tool/src/ksu_boot.c`
+   (omit `-DNO_KSU` for the `exp-ksu` path).
 4. Run `sh tool/build.sh` to produce `tool/build/exp` and `exp-ksu`, then
    `sh scripts/fetch-assets.sh` to update `app/assets/`, and `sh app/build.sh`
    to repackage the APK.
 
-`-DDITING_NO_KSU` excludes the KernelSU portions of `exp.c` from `exp`;
+`-DNO_KSU` excludes the KernelSU portions of `exp.c` from `exp`;
 `exp-ksu` builds without that define. Common exploit changes therefore affect
-both binaries, while changes inside the `#ifndef DITING_NO_KSU` blocks affect
+both binaries, while changes inside the `#ifndef NO_KSU` blocks affect
 only `exp-ksu`.
 
 ## Verified result (2026-12-12, garnet)

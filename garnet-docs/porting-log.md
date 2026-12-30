@@ -412,7 +412,7 @@ unverified on-device at `7a989aa`/`b18a8e2`.
   checks recorded from 2026-12-12, 2026-12-25, and 2026-12-26.
 - To resume a tool change: edit `tool/patch.py`, run `python3 tool/patch.py`,
   confirm a second run makes no further diff, run
-  `gcc -fsyntax-only -std=gnu11 -DDITING_NO_KSU -Itool/src tool/src/exp.c
+  `gcc -fsyntax-only -std=gnu11 -DNO_KSU -Itool/src tool/src/exp.c
   tool/src/ko_patch.c tool/src/ksu_boot.c`, and run `git diff --check`. For a
   device test follow the safety text below; do not modify phone firmware,
   boot, vendor, or persistent partitions.
