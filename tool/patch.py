@@ -6114,7 +6114,7 @@ static int kaslr_validate_word(unsigned long long worker,
     int canonical = ((worker >> 48) == 0xffffULL);
     int low_match = ((worker & low21) == (SYM_UHID_WORKER & low21));
     int slide_align = ((slide & low21) == 0);
-    int slide_range = (slide <= 0x40000000ULL);
+    int slide_range = (slide <= 0x400000000ULL);
 
     printf("[kaslr] %s worker=%#llx canonical=%d low21=%#llx expected=%#llx "
            "low_match=%d slide=%#llx align2m=%d range=%d\n",
