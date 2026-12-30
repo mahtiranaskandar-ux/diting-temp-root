@@ -147,6 +147,12 @@ one tap.
 8. **Root (non-KSU)** runs the same chain with `assets/exp` and proves root
    through the in-process server, without loading KernelSU.
 
+Every action (Check, root, rootcmd, quit) writes the complete app log to
+`/data/local/tmp/cve99491log/yyyy-MM-dd_HH-mm-ss-SSS.log` regardless of success
+or failure. The full log is mirrored incrementally in app-private storage while
+the action runs, so an interrupted run/reboot keeps its partial full log; it is
+uploaded on the next Shizuku binder/permission event or app start.
+
 ## Limits
 
 - The device gate accepts `ro.product.device` `diting` or `garnet`. All

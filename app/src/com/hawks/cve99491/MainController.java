@@ -10,6 +10,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -18,8 +19,10 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import rikka.shizuku.Shizuku;
@@ -85,6 +88,7 @@ public final class MainController {
     }
 
     private static final String WORK = "/data/local/tmp/cve99491app";
+    private static final String LOG_DIR = "/data/local/tmp/cve99491log";
     private static final String PROOF_OUT = "/data/local/tmp/cve99491.out";
     private static final String PROOF_EXEC = "/data/local/tmp/cve99491.exec.out";
     private static final String PROOF_SH = "/data/local/tmp/cve99491.sh.out";
@@ -142,6 +146,10 @@ public final class MainController {
     private final Context context;
     private final Listener listener;
     private final StringBuilder log = new StringBuilder();
+    private final StringBuilder fullLog = new StringBuilder();
+    private final Object logSaveLock = new Object();
+    private File activeLogFile;
+    private FileOutputStream activeLogOut;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final ExecutorService managerWorker = Executors.newSingleThreadExecutor();
@@ -177,6 +185,7 @@ public final class MainController {
             public void onBinderReceived() {
                 append("[*] Shizuku binder received.");
                 refreshStatus();
+                schedulePendingLogFlush();
                 if (!lastScanUsedShell && shizukuPermissionGranted()) {
                     refreshManagers();
                 }
@@ -199,12 +208,14 @@ public final class MainController {
                         refreshStatus();
                         if (grantResult == PackageManager.PERMISSION_GRANTED) {
                             refreshManagers();
+                            schedulePendingLogFlush();
                         }
                     }
                 });
 
         checkPreviousRun();
         refreshStatus();
+        schedulePendingLogFlush();
     }
 
     public void destroy() {
@@ -230,6 +241,8 @@ public final class MainController {
                     log.delete(0, 100_000);
                 }
                 log.append(line).append('\n');
+                fullLog.append(line).append('\n');
+                appendToActiveLog(line);
                 if (listener != null) listener.onLogChanged(log.toString());
             }
         });
@@ -252,8 +265,11 @@ public final class MainController {
         runOnMain(new Runnable() {
             @Override
             public void run() {
+                String initial = appCommitLine();
                 log.setLength(0);
-                log.append(appCommitLine()).append('\n');
+                fullLog.setLength(0);
+                log.append(initial).append('\n');
+                fullLog.append(initial).append('\n');
                 if (listener != null) listener.onLogChanged(log.toString());
             }
         });
@@ -269,11 +285,21 @@ public final class MainController {
         worker.execute(new Runnable() {
             @Override
             public void run() {
+                boolean fullLogStarted = beginRunLog();
                 try {
                     task.run();
                 } catch (Throwable t) {
                     append("[X] " + label + " crashed: " + t);
                 } finally {
+                    try {
+                        if (fullLogStarted) {
+                            finishRunLog();
+                        } else {
+                            saveCurrentLog();
+                        }
+                    } catch (Throwable t) {
+                        append("[!] could not save full log: " + t);
+                    }
                     main.post(new Runnable() {
                         @Override
                         public void run() {
@@ -368,6 +394,219 @@ public final class MainController {
             append("[*] Shizuku permission request sent. Tap Allow in the Shizuku dialog.");
         } catch (Throwable t) {
             append("[X] requestPermission failed: " + t);
+        }
+    }
+
+    // -------------------------------------------------------------- full log files
+
+    private String snapshotFullLog() {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            return fullLog.toString();
+        }
+        final String[] snapshot = new String[1];
+        final CountDownLatch latch = new CountDownLatch(1);
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                snapshot[0] = fullLog.toString();
+                latch.countDown();
+            }
+        });
+        try {
+            if (!latch.await(2, TimeUnit.SECONDS)) {
+                return fullLog.toString();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return fullLog.toString();
+        }
+        return snapshot[0] == null ? "" : snapshot[0];
+    }
+
+    private File pendingLogDir() {
+        return new File(context.getFilesDir(), "pending_logs");
+    }
+
+    private static byte[] readFileBytes(File file) throws Exception {
+        FileInputStream in = new FileInputStream(file);
+        try {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+            return out.toByteArray();
+        } finally {
+            in.close();
+        }
+    }
+
+    private static void writeFileBytes(File file, byte[] data) throws Exception {
+        FileOutputStream out = new FileOutputStream(file);
+        try {
+            out.write(data);
+        } finally {
+            out.close();
+        }
+    }
+
+    private static void awaitMain(CountDownLatch latch) {
+        try {
+            latch.await(2, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private void appendToActiveLog(String line) {
+        synchronized (logSaveLock) {
+            if (activeLogOut == null) return;
+            try {
+                activeLogOut.write((line + "\n").getBytes(StandardCharsets.UTF_8));
+                activeLogOut.flush();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private boolean beginRunLog() {
+        final boolean[] ok = new boolean[1];
+        final CountDownLatch latch = new CountDownLatch(1);
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                synchronized (logSaveLock) {
+                    try {
+                        File dir = pendingLogDir();
+                        if (!dir.isDirectory() && !dir.mkdirs()) {
+                            throw new IOException("cannot create " + dir);
+                        }
+                        String name = new SimpleDateFormat("yyyy-MM-dd_HH-mm-ss-SSS",
+                                Locale.US).format(new Date()) + ".part";
+                        File file = new File(dir, name);
+                        FileOutputStream out = new FileOutputStream(file);
+                        try {
+                            out.write(fullLog.toString().getBytes(StandardCharsets.UTF_8));
+                            out.flush();
+                        } catch (Throwable t) {
+                            try { out.close(); } catch (Throwable ignored) {}
+                            //noinspection ResultOfMethodCallIgnored
+                            file.delete();
+                            throw t;
+                        }
+                        activeLogFile = file;
+                        activeLogOut = out;
+                        ok[0] = true;
+                    } catch (Throwable t) {
+                        append("[!] could not start full log file: " + t);
+                    }
+                }
+                latch.countDown();
+            }
+        });
+        awaitMain(latch);
+        return ok[0];
+    }
+
+    private void finishRunLog() {
+        final CountDownLatch latch = new CountDownLatch(1);
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                synchronized (logSaveLock) {
+                    if (activeLogOut != null) {
+                        try {
+                            activeLogOut.flush();
+                            activeLogOut.close();
+                        } catch (Throwable ignored) {
+                        }
+                        activeLogOut = null;
+                    }
+                    if (activeLogFile != null) {
+                        String name = activeLogFile.getName();
+                        if (name.endsWith(".part")) {
+                            File dest = new File(activeLogFile.getParentFile(),
+                                    name.substring(0, name.length() - 5) + ".log");
+                            //noinspection ResultOfMethodCallIgnored
+                            activeLogFile.renameTo(dest);
+                        }
+                        activeLogFile = null;
+                    }
+                }
+                latch.countDown();
+            }
+        });
+        awaitMain(latch);
+        flushPendingLogs();
+    }
+
+    private void saveCurrentLog() {
+        String content = snapshotFullLog();
+        if (content.isEmpty()) return;
+        String name = new SimpleDateFormat("yyyy-MM-dd_HH-mm-ss-SSS",
+                Locale.US).format(new Date()) + ".log";
+        File dir = pendingLogDir();
+        if (!dir.isDirectory() && !dir.mkdirs()) {
+            append("[!] could not create pending log dir: " + dir);
+            return;
+        }
+        File pending = new File(dir, name);
+        try {
+            writeFileBytes(pending, content.getBytes(StandardCharsets.UTF_8));
+        } catch (Throwable t) {
+            append("[!] could not stage full log: " + t);
+            return;
+        }
+        flushPendingLogs();
+    }
+
+    private void schedulePendingLogFlush() {
+        managerWorker.execute(new Runnable() {
+            @Override
+            public void run() {
+                flushPendingLogs();
+            }
+        });
+    }
+
+    private void flushPendingLogs() {
+        synchronized (logSaveLock) {
+            File dir = pendingLogDir();
+            File[] files = dir.listFiles();
+            if (files == null) return;
+            // A .part left without a live writer belongs to an interrupted
+            // run (panic/reboot/kill). Promote it to a complete pending log.
+            for (File file : files) {
+                if (!file.isFile() || !file.getName().endsWith(".part")) continue;
+                if (activeLogFile != null && file.equals(activeLogFile)) continue;
+                File dest = new File(dir, file.getName().substring(0,
+                        file.getName().length() - 5) + ".log");
+                if (!dest.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    file.renameTo(dest);
+                }
+            }
+            if (!ShizukuShell.binderAlive()) return;
+            files = dir.listFiles();
+            if (files == null) return;
+            for (File file : files) {
+                if (!file.isFile() || !file.getName().endsWith(".log")) continue;
+                try {
+                    byte[] data = readFileBytes(file);
+                    if (data.length == 0) {
+                        //noinspection ResultOfMethodCallIgnored
+                        file.delete();
+                        continue;
+                    }
+                    ShizukuShell.pushBytes(data, LOG_DIR + "/" + file.getName(),
+                            0644, null);
+                    if (!file.delete() && file.exists()) {
+                        // Leave it for the next flush; push is idempotent.
+                    }
+                } catch (Throwable ignored) {
+                    // Keep the pending file; it will be retried on the next
+                    // binder/permission event or run completion.
+                }
+            }
         }
     }
 
