@@ -114,8 +114,10 @@ one tap.
    forks whose `libksud.so` filename is randomized, such as Nova), scans their
    aarch64 native-library payloads for embedded `<kmi>_kernelsu.ko` assets and
    `debug extract-binary` support, and ranks managers usable on the current
-   kernel KMI first. Tap refresh after installing, updating or granting
-   Shizuku access; the selection is saved in the existing `manager` pref.
+   kernel KMI first. Managers are scanned automatically at app start and when
+   Shizuku becomes available; reopen the app after installing, updating or
+   granting Shizuku access. The selection is saved in the existing `manager`
+   pref.
 2. Tap **Check**. It runs `id`, `id -Z`, `getenforce`, uptime, boot_id,
    `ro.product.device`, `/proc/modules`, and probes tracefs and `/dev/uhid`.
    Preflight accepts `diting` or `garnet` and rejects any other product.

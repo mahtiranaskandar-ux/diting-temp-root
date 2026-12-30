@@ -29,7 +29,6 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -394,7 +393,11 @@ private fun MainScreen(
             )
 
             Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp),
+                ) {
                     Text(
                         text = "Shizuku status",
                         fontWeight = FontWeight.SemiBold,
@@ -415,43 +418,37 @@ private fun MainScreen(
             }
 
             Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
+                if (managers.isEmpty()) {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 16.dp, end = 8.dp, top = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                            .padding(16.dp),
                     ) {
                         Text(
                             text = "Root manager",
-                            modifier = Modifier.weight(1f),
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 16.sp,
                         )
-                        TextButton(
-                            text = "\u21bb",
-                            onClick = { controller.refreshManagers() },
-                        )
-                    }
-                    if (managers.isEmpty()) {
                         Text(
-                            text = "No compatible manager detected yet. Install a KernelSU-family"
-                                + " manager and tap \u21bb to rescan.",
+                            text = "No compatible manager detected yet. Install a"
+                                + " KernelSU-family manager.",
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
+                                .padding(top = 4.dp),
                             style = MiuixTheme.textStyles.body2,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )
-                    } else {
-                        val safeIndex = managerIndex.coerceIn(0, managers.size - 1)
-                        val selected = managers[safeIndex]
+                    }
+                } else {
+                    val safeIndex = managerIndex.coerceIn(0, managers.size - 1)
+                    val selected = managers[safeIndex]
+                    Column(modifier = Modifier.fillMaxWidth()) {
                         OverlaySpinnerPreference(
-                            title = "Manager (runtime detection)",
+                            title = "Root manager",
                             items = dropdownItems(managers.map { it.label }),
                             selectedIndex = safeIndex,
-                            summary = "Package: ${selected.packageName} · ${selected.status}",
-                            showValue = true,
+                            summary = selected.displayName,
+                            showValue = false,
                             onSelectedIndexChange = onManagerSelected,
                         )
                     }

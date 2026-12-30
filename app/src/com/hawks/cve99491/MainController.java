@@ -1018,7 +1018,7 @@ public final class MainController {
                 ManagerOption mgr = selectedManagerOptionSnapshot();
                 if (mgr == null) {
                     throw new java.io.IOException("no root manager selected; install a "
-                            + "KernelSU-compatible manager and tap refresh");
+                            + "KernelSU-compatible manager and reopen the app");
                 }
                 if (!mgr.suitable) {
                     throw new java.io.IOException("manager " + mgr.packageName
@@ -1031,7 +1031,7 @@ public final class MainController {
                 ManagerScanner.Candidate cand = managerCandidates.get(mgr.packageName);
                 if (cand == null) {
                     throw new java.io.IOException("manager payload for " + mgr.packageName
-                            + " is missing from the last scan; tap refresh");
+                            + " is missing from the last scan; reopen the app to rescan");
                 }
 
                 String release = shellKernelRelease();
@@ -1567,7 +1567,7 @@ public final class MainController {
                             lastLoggedManager = null;
                             append("[!] No KernelSU-compatible manager found. Install one"
                                     + " (KernelSU, KernelSU-Next, ReSukiSU, FinaSU, Nova, ...)"
-                                    + " and tap refresh.");
+                                    + " and reopen the app to rescan.");
                         }
                     }
                     notifyManagers(options, Math.max(pick, 0));
