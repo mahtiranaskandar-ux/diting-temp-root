@@ -34,7 +34,7 @@ sh build.sh
 ```
 
 `build.sh` runs the Gradle wrapper (`./gradlew :app:assembleDebug`) and copies
-the APK to `app/DitingTempRoot.apk`. Generated assets live under `app/assets/`
+the APK to `app/GarnetDitingTempRoot.apk`. Generated assets live under `app/assets/`
 (ignored by git) and are prepared by
 [`../scripts/fetch-assets.sh`](../scripts/fetch-assets.sh): `exp`/`exp-ksu`
 are built by `tool/build.sh`, the static fallback symbol table comes from
@@ -44,13 +44,13 @@ manager APK, `libksud.so`, `kernelsu.ko` or `manifest.json` is bundled;
 managers are discovered from installed packages at runtime. Gradle also embeds
 the current git commit (`HEAD`, first 12 hex digits) in the APK; the app prints
 it as the first log line, `[*] App commit: <commit>`. Output:
-`DitingTempRoot.apk`, signed with a debug keystore.
+`GarnetDitingTempRoot.apk`, signed with a debug keystore.
 
 ## Install
 
 ```sh
 SERIAL=<your-device-serial>
-adb -s "$SERIAL" install -r -t DitingTempRoot.apk
+adb -s "$SERIAL" install -r -t GarnetDitingTempRoot.apk
 ```
 
 Debug builds use the standard local debug keystore (CI builds generate a fresh
@@ -67,7 +67,7 @@ adb -s "$SERIAL" shell settings put secure adb_install_need_confirm 0
 adb -s "$SERIAL" shell settings put global adb_install_need_confirm 0
 adb -s "$SERIAL" shell settings put secure install_non_market_apps 1
 adb -s "$SERIAL" shell settings put global verifier_verify_adb_installs 0
-adb -s "$SERIAL" install -r -t DitingTempRoot.apk
+adb -s "$SERIAL" install -r -t GarnetDitingTempRoot.apk
 ```
 
 Alternatively enable Developer options → **Install via USB**.

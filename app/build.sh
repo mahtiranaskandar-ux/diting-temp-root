@@ -7,7 +7,7 @@ set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 APP="$ROOT/app"
-OUT="$APP/DitingTempRoot.apk"
+OUT="$APP/GarnetDitingTempRoot.apk"
 
 fail() {
     echo "[-] $*" >&2

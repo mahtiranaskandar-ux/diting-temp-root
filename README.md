@@ -77,9 +77,10 @@ The rootserver and the KernelSU module both live only in RAM.
 
 ## Quick start — Android app
 
-Prebuilt debug-signed APK:
-[v1.0.0](https://github.com/KrisTHL181/diting-temp-root/releases/download/v1.0.0/DitingTempRoot.apk)
+A historical debug-signed build is available from the
+[v1.0.0 release](https://github.com/KrisTHL181/diting-temp-root/releases/tag/v1.0.0)
 (SHA-256 `15a627f2808e48a5e50f8e00e098bac56be23e85db22311649e85b58f60440f6`).
+Current builds produce `GarnetDitingTempRoot.apk`.
 
 ```sh
 git clone https://github.com/KrisTHL181/diting-temp-root.git
@@ -88,8 +89,8 @@ cd diting-temp-root
 export ANDROID_SDK=$HOME/Android/Sdk
 export ANDROID_NDK=$HOME/Android/Sdk/ndk/29.0.14206865
 sh scripts/fetch-assets.sh      # builds the tool and fetches KSU assets
-sh app/build.sh                 # Gradle :app:assembleDebug -> app/DitingTempRoot.apk
-adb -s "$SERIAL" install -r -t app/DitingTempRoot.apk
+sh app/build.sh                 # Gradle :app:assembleDebug -> app/GarnetDitingTempRoot.apk
+adb -s "$SERIAL" install -r -t app/GarnetDitingTempRoot.apk
 ```
 
 Start Shizuku **as the ADB shell** (not as root), grant the app the Shizuku

@@ -196,19 +196,19 @@ print(f"[+] manifest package_name={pkg}")
           sh build.sh
           cd ..
           M="${{ steps.active.outputs.manager }}"
-          mv app/DitingTempRoot.apk "DitingTempRoot-$M.apk"
+          mv app/GarnetDitingTempRoot.apk "GarnetDitingTempRoot-$M.apk"
 
       - name: Verify APK
         run: |
           set -euo pipefail
           M="${{ steps.active.outputs.manager }}"
-          ls -la "DitingTempRoot-$M.apk"
-          sha256sum "DitingTempRoot-$M.apk"
+          ls -la "GarnetDitingTempRoot-$M.apk"
+          sha256sum "GarnetDitingTempRoot-$M.apk"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: DitingTempRoot-${{ steps.active.outputs.manager }}
-          path: DitingTempRoot-${{ steps.active.outputs.manager }}.apk
+          name: GarnetDitingTempRoot-${{ steps.active.outputs.manager }}
+          path: GarnetDitingTempRoot-${{ steps.active.outputs.manager }}.apk
           archive: false
           retention-days: 30
