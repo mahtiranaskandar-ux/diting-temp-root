@@ -1,6 +1,7 @@
 package com.hawks.cve99491;
 
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.os.Handler;
@@ -102,6 +103,8 @@ public final class MainController {
     private static final String SYMS_DYN_DEV = "/data/local/tmp/ko-syms-dynamic.txt";
     private static final String LIBKSUD_DEV = "/data/local/tmp/libksud.so";
     private static final int PERM_REQUEST = 99491;
+    // Keep the legacy non-KSU/rootcmd/rootserver code in source, disabled.
+    private static final boolean LEGACY_ROOT_TOOLS_ENABLED = false;
 
     private static final String PREFLIGHT_SCRIPT =
             "echo '###id'; id; "
@@ -323,6 +326,10 @@ public final class MainController {
     }
 
     public void startRoot(final boolean ksu) {
+        if (!ksu && !LEGACY_ROOT_TOOLS_ENABLED) {
+            toast("Root (non-KSU) is disabled");
+            return;
+        }
         runInBackground(ksu ? "ksu" : "root", new Runnable() {
             @Override
             public void run() {
@@ -332,6 +339,7 @@ public final class MainController {
     }
 
     public void startQuit() {
+        if (!LEGACY_ROOT_TOOLS_ENABLED) return;
         runInBackground("quitroot", new Runnable() {
             @Override
             public void run() {
@@ -970,6 +978,10 @@ public final class MainController {
     }
 
     private void doRoot(boolean ksu) {
+        if (!ksu && !LEGACY_ROOT_TOOLS_ENABLED) {
+            append("[*] Root (non-KSU) is disabled in this build.");
+            return;
+        }
         append("========== " + (ksu ? "Root + KernelSU" : "Root (non-KSU)") + " ==========");
         lastProofDump = "";
         writeMarker("STARTED " + now() + " mode=" + (ksu ? "ksu" : "exp"));
@@ -1009,7 +1021,9 @@ public final class MainController {
         append("[*] domain: " + pf.idZ);
 
         try {
-            ensureChannelFiles();
+            // Legacy rootserver channel files are only needed when the
+            // legacy tools are enabled; skip the world-writable pre-create.
+            if (LEGACY_ROOT_TOOLS_ENABLED) ensureChannelFiles();
             String symsPath = SYMS_STATIC_DEV;
 
             if (ksu) {
@@ -1319,12 +1333,13 @@ public final class MainController {
 
     private void dumpProofs() {
         try {
-            ShizukuShell.Result r = ShizukuShell.sh(
-                    "for f in " + PROOF_OUT + " " + PROOF_EXEC + " " + PROOF_SH + " "
-                            + PROOF_KSU + "; do "
-                            + "echo \"###file $f\"; cat \"$f\" 2>/dev/null || echo '(missing)'; done; "
-                            + "echo '###srvlog'; tail -n 40 /data/local/tmp/cve99491.srv.log 2>/dev/null || true",
-                    30000, null);
+            String script = "for f in " + PROOF_OUT + " " + PROOF_EXEC + " " + PROOF_SH + " "
+                    + PROOF_KSU + "; do "
+                    + "echo \"###file $f\"; cat \"$f\" 2>/dev/null || echo '(missing)'; done";
+            if (LEGACY_ROOT_TOOLS_ENABLED) {
+                script += "; echo '###srvlog'; tail -n 40 /data/local/tmp/cve99491.srv.log 2>/dev/null || true";
+            }
+            ShizukuShell.Result r = ShizukuShell.sh(script, 30000, null);
             if (r.channelDead || r.timedOut || r.code != 0) {
                 append("[!] proof dump command issue: channelDead=" + r.channelDead
                         + " timedOut=" + r.timedOut + " code=" + r.code
@@ -1341,6 +1356,7 @@ public final class MainController {
     }
 
     private boolean doRootcmdProof() {
+        if (!LEGACY_ROOT_TOOLS_ENABLED) return false;
         if (!lastProofDump.contains("ROOTSERVER")) {
             append("[-] No ROOTSERVER proof; the rootserver did not come up."
                     + " Skipping rootcmd proof.");
@@ -1635,9 +1651,37 @@ public final class MainController {
                 + " [" + m.status + "]");
     }
 
+    /** Open the currently selected root manager app from the Root manager card. */
+    public void openSelectedManager() {
+        ManagerOption sel = selectedManagerOptionSnapshot();
+        if (sel == null || !validPkgName(sel.packageName)) {
+            toast("No root manager selected");
+            return;
+        }
+        final String pkg = sel.packageName;
+        Intent launch = context.getPackageManager().getLaunchIntentForPackage(pkg);
+        if (launch == null) {
+            append("[!] Open manager: no launch activity for " + pkg);
+            toast("Cannot open manager: " + pkg);
+            return;
+        }
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            context.startActivity(launch);
+            append("[*] Opened manager: " + sel.displayName + " pkg=" + pkg);
+        } catch (Throwable t) {
+            append("[X] Open manager failed for " + pkg + ": " + t);
+            toast("Cannot open manager: " + pkg);
+        }
+    }
+
     // -------------------------------------------------------------- rootcmd
 
     public void submitRootCommand(String raw) {
+        if (!LEGACY_ROOT_TOOLS_ENABLED) {
+            toast("Run root cmd is disabled");
+            return;
+        }
         final String cmd = raw == null ? "" : raw.trim();
         if (cmd.isEmpty()) return;
         final int len = cmd.getBytes(StandardCharsets.UTF_8).length;

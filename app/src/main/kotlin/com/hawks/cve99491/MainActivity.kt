@@ -55,6 +55,10 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.darkColorScheme
 import top.yukonga.miuix.kmp.theme.lightColorScheme
 
+// Legacy non-KSU/rootserver controls stay in source for future reuse but are
+// hidden here and disabled in MainController.
+private const val LEGACY_ROOT_TOOLS_ENABLED = false
+
 private val CPU_PRESETS = listOf("0", "0-7", "4-7", "0-1", "2-3")
 private val CPU_CUSTOM_INDEX = CPU_PRESETS.size
 
@@ -296,7 +300,7 @@ private fun DitingRootApp(
             )
 
             OverlayDialog(
-                show = showCommandDialog,
+                show = LEGACY_ROOT_TOOLS_ENABLED && showCommandDialog,
                 title = "Run command via rootserver",
                 onDismissRequest = { showCommandDialog = false },
                 content = {
@@ -481,46 +485,45 @@ private fun MainScreen(
                             onClick = { controller.startCheck() },
                         )
                         ActionButton(
-                            text = "Root (non-KSU)",
-                            modifier = Modifier.weight(1f),
-                            enabled = !busy,
-                            primary = true,
-                            onClick = { onOpenRunParams(false) },
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        ActionButton(
                             text = "Root + KernelSU",
                             modifier = Modifier.weight(1f),
                             enabled = !busy,
                             primary = true,
                             onClick = { onOpenRunParams(true) },
                         )
-                        ActionButton(
-                            text = "Run root cmd",
-                            modifier = Modifier.weight(1f),
-                            enabled = !busy,
-                            onClick = onOpenCommandDialog,
-                        )
+                        if (LEGACY_ROOT_TOOLS_ENABLED) {
+                            ActionButton(
+                                text = "Root (non-KSU)",
+                                modifier = Modifier.weight(1f),
+                                enabled = !busy,
+                                primary = true,
+                                onClick = { onOpenRunParams(false) },
+                            )
+                        }
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         ActionButton(
-                            text = "Quit rootserver",
+                            text = "Open manager",
                             modifier = Modifier.weight(1f),
                             enabled = !busy,
-                            onClick = { controller.startQuit() },
+                            onClick = { controller.openSelectedManager() },
                         )
                         ActionButton(
                             text = "Grant Shizuku",
                             modifier = Modifier.weight(1f),
                             onClick = { controller.requestShizukuPermission() },
                         )
+                        if (LEGACY_ROOT_TOOLS_ENABLED) {
+                            ActionButton(
+                                text = "Run root cmd",
+                                modifier = Modifier.weight(1f),
+                                enabled = !busy,
+                                onClick = onOpenCommandDialog,
+                            )
+                        }
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -536,6 +539,14 @@ private fun MainScreen(
                             modifier = Modifier.weight(1f),
                             onClick = { controller.clearLog() },
                         )
+                        if (LEGACY_ROOT_TOOLS_ENABLED) {
+                            ActionButton(
+                                text = "Quit rootserver",
+                                modifier = Modifier.weight(1f),
+                                enabled = !busy,
+                                onClick = { controller.startQuit() },
+                            )
+                        }
                     }
                 }
             }

@@ -7,9 +7,12 @@ is the generator: it reads the pristine 5.15 reference in
 1` fails the build) to produce `tool/src/*`. `tool/build.sh` re-runs it before
 every build, so exploit/tool edits belong in `tool/patch.py`, not only in the
 generated `tool/src/` copies. Commit ids below follow the working history from
-the initial release through the current `feat/trace-verified-reclaim-avc` tip
-(`b18a8e2`, based on `fix/avc-hybrid-fallback` `ed07bc5`); existing branch
-tips were kept unchanged.
+the initial release through the `feat/avc-precision-guards` code state
+recorded by the 2026-12-31 on-device build as `a8796eb` (which extends the earlier `feat/trace-verified-reclaim-avc` /
+`feat/trace-verified-reclaim-avc-miuix` work based on
+`fix/avc-hybrid-fallback` `ed07bc5`); existing branch tips were kept unchanged.
+The 2026-12-30/31 device logs referenced below are in
+`/data/local/tmp/cve99491log/` on the garnet device.
 
 ### 1. diting baseline (`e99fdc6`)
 
@@ -337,6 +340,166 @@ reclaim and kprobe verification apply only to AVC-stage writes.
     `direct_uaf_write_ex()` byte-identical to `ed07bc5`. No separate runtime
     log yet.
 
+### 8. Precision hardening, 256 GiB KASLR range, hybrid continuation, dynamic symbols and retry (2026-12-30)
+
+Commits after `b18a8e2` through the `a8796eb` code state (`feat/avc-precision-guards`; this and the documentation changes after it are folded into the same branch commit):
+
+- `a8e2f62` (`feat(exp): harden UAF writes and fix hybrid AVC flow`) made the
+  exploit fail closed across all stages and added the machine-readable stage
+  logs used by the 2026-12-30 runs:
+  - KASLR uses a shared `kaslr_leak_checked()`: up to four attempts, each
+    requiring a complete two-read match plus canonical, `low21`, 2 MiB
+    alignment and slide-range validation; logs
+    `[kaslr] full worker=... canonical=... low21=... expected=...
+    low_match=... slide=... align2m=... range=...` and
+    `[+] kaslr: full accepted ... (two identical reads + 2MiB/canonical/range
+    checks)`. A failed attempt logs `no evdev node for anchor index 2288/2289`,
+    `kaslr: full attempt=N verify read failed` (or `read failed`), and after
+    four failures `KASLR leak/validation failed (full)` with exit 1.
+  - Stage 1b prepatches `ksu-patched.ko` before trace/spray/credential stages
+    and before any UAF write. `ko_patch.c` removes a stale output before
+    starting, logs `[ko_patch] start ...`, fails with `ERR=missing_symbols` when
+    any symbol is missing, and publishes the patched module through an
+    `O_EXCL|O_NOFOLLOW` temp file + `fsync` + `fchmod` + atomic `rename`.
+  - Every direct UAF store (credential oracle, capabilities, AVC fsuid/node
+    writes, candidate invalidation) now goes through the trace-verified
+    `direct_uaf_write_verified_ex()` path; a failed reclaim returns before the
+    pad MUTE trigger and logs `direct_uaf: reclaim unverified ...`,
+    `[uaf] write FAILED target=... mode=... (no trigger issued unless reclaim
+    was proven)` and, in the caps stage, `caps: UAF write failed`,
+    `stage 5/9 FAILED: caps incomplete (eff=... bnd=...)`. Successful stores
+    log `[uaf] write begin ...` / `[uaf] write OK ...`. Affinity/CPU problems
+    log `[!] affinity read-back dropped N of 8 requested CPU(s): ...`,
+    `[!] pin spray: set cpuX errno=...`, or `[-] spray: lost cpuX after
+    read-back`. Credential candidates are accepted only from trace-confirmed
+    cred->lsm-blob pairs (`cred: pairs=... accepted=... rejected_unpaired=...`).
+  - Child exits restore Enforcing (`child_restore_enforcing`) on final-stage,
+    parent-Q abort, go.flag timeout, command-pipe EOF/error, and the parent
+    calls `stop_child_and_restore()` on stage failures (`[abort] final
+    enforce=...`). Module loading opens the patched `.ko` with
+    `O_NOFOLLOW` + regular-file/size checks, logs `module: loading ... size=...
+    (regular/no-follow)`, calls `finit_module`, then restores Enforcing
+    immediately before logging/userspace work (`[ksu] finit_module=...`,
+    `[ksu] enforcing restored after finit_module: 1`). `ensure_ksud()` logs
+    its copy/refresh/relabel result.
+  - AVC proof is round-scoped (`avc_proof_reset`, `avc_proof_set`,
+    `avc_candidate_guard`): the child cross-checks this round's fresh trace
+    and the parent refuses a node absent from that round proof. The parent
+    requires `pre=1` and `post=1`, `probe_ok=1`, and a successful probe cleanup;
+    it rolls back/invalidates every patched candidate on a failed round,
+    rejects stale candidates in hybrid mode, and aborts cleanly restoring
+    Enforcing on AVC failure. Mode behavior: `newest` auto 4 tries per round
+    (hybrid 1), `percan` auto 2 tries per candidate newest-first (hybrid 1),
+    `classic` one node/one try, `allcand` patches every candidate then checks
+    once; `--avc-tries 1..16` overrides the `newest`/`percan` try loops.
+- KASLR slide bounds were widened in four steps because garnet KASLR slides
+  exceed 1 GiB:
+  - `5ce9e0f` 16 GiB (`slide <= 0x400000000`), `ee43eb1` 32 GiB
+    (`<= 0x800000000`), `8018032` 128 GiB (`<= 0x2000000000`).
+  - `bb0e845` validates the full 39-bit (`VA_BITS=39`) 256 GiB kernel VA span:
+    `kernel_va_span = 0x4000000000`, canonical check
+    `(worker >> 38) == 0x3ffffff`, and
+    `worker >= SYM_UHID_WORKER && slide < kernel_va_span`. The 2026-12-30
+    logs contain eleven distinct accepted slides from 66.18 GiB to 182.67 GiB,
+    including `0x28c5a00000` (163.09 GiB) and `0x2dab200000` (182.67 GiB), so
+    the earlier 128 GiB bound would have rejected valid boots.
+- `6e7dc63` (`fix(avc): continue hybrid schedule after failed round`) makes
+  hybrid round rollback invalidate every candidate seen in the failed round
+  (`hybrid || patched[k]`), not only candidates whose patch store succeeded,
+  logs `round=N failed; rollback patched=P candidates=C` and
+  `rollback invalidated X/Y node(s)`, and in hybrid mode continues to the next
+  scheduled round when the invalidation write fails instead of treating it as
+  fatal (invalidation-count failures and non-hybrid write failures still stop
+  the run). The 2026-12-30 logs at 18:45 and 21:22/21:23 still reached
+  round 2 with `candidates=0` after a failed `newest`/`classic` stage and
+  ended with `avc: no candidate node` / `setenforce grant failed`; the commit
+  is therefore recorded as an attempted continuation fix, not proof that a
+  second hybrid stage always gets a fresh node.
+- Dynamic manager detection and runtime `ko_syms` (`f1243d3`,
+  `feat(app): detect managers and build ko symbols at runtime`):
+  The app's `ManagerScanner` detects installed managers and each candidate's
+  KMI/libs; for the selected manager it extracts `<kmi>_kernelsu.ko` from that
+  manager's installed `libksud.so` via `libksud.so debug extract-binary`,
+  reads the extracted ELF, and `Ko_symsBuilder` resolves only the ELF's
+  `SHN_UNDEF` symbols plus `init_cred` from the bundled
+  `kallsyms/garnet-5.10.246.kallsyms.txt` asset (exact release match; live
+  `/proc/kallsyms` is an additional source only if it exposes non-zero
+  addresses). It writes `/data/local/tmp/ko-syms-dynamic.txt` and logs
+  `[ko_syms] kmi=... undef=...`, `[ko_syms] source=... matched=...
+  remaining=0`, `[ko_syms] needed=... resolved=... missing=0`, and
+  `[ko_syms] added vs bundled static (N): ...`; any missing symbol fails the
+  run, and only a builder exception falls back to the bundled static table.
+  `5ec1647` handles Gradle/aapt2 gunzipping the tracked `.gz` kallsyms asset by
+  checking the gzip magic and reading either `.txt.gz` or `.txt`.
+  2026-12-30 logs show `missing=0` for KernelSU v3.3.2 (238 resolved),
+  KernelSU-Next v3.4.2-412 (244), FinaSU v2.2.3 (260, 13 added vs static),
+  BakaSU v1.0.0 (243), and KernelSU-Next v3.4.2-434 (248, 2 added).
+- App/build/version housekeeping: `05d6c45` renamed the package to
+  `com.hawks.cve99491`, `fe7995f` bumped the app to v2.0 (versionCode 3),
+  `d5cc23d` renamed the APK artifact to `GarnetDitingTempRoot.apk`,
+  `9e22957` added tag-triggered APK release publishing, `b826f17`/`v2.0.1`
+  updated the release link, `5cf2761` renamed the shared symbol table to
+  `ko_syms_5.10.246-garnet-diting.txt` (app asset
+  `ko-syms-5.10.246-garnet-diting.txt`), and `abf0bfe` renamed the build macro
+  to `NO_KSU`. `3131944`, `50f52d0`, and `75a259a` fixed manager-selection
+  races and UI log noise/commit-line persistence; `146da3e` added full run
+  log saving to `/data/local/tmp/cve99491log/`.
+- Same-boot retry and logging (`a53faf2`, `2850612`):
+  - `a53faf2` allows a manual same-boot retry only after a clean failure with
+    SELinux still Enforcing: the marker is `DONE failed-clean <time>` when
+    `post_enforce` remains Enforcing and `DONE failed-permissive` otherwise;
+    aborted preflight/invalid parameter runs write `DONE aborted-preflight` /
+    `DONE invalid-params`. A clean failure message says a manual retry on the
+    same boot is allowed (there is no automatic retry); a non-clean `DONE`
+    still requires reboot. There is no safety claim that a failed attempt
+    cannot leave the kernel unstable.
+  - `2850612` stores `boot=<boot_id>` in the failed-clean marker when boot_id
+    is available and the boot matches, and at startup compares it with
+    `/proc/sys/kernel/random/boot_id`: same boot -> retry allowed, different
+    boot -> failure treated as historical, missing boot_id -> warning that the
+    old marker cannot be verified. The actual Run preflight still checks the
+    current boot_id, SELinux Enforcing, uptime and tracefs/uhid before any
+    kernel action.
+  - 2026-12-30 logs show repeated manual same-boot retries succeeding after
+    clean failures (for example boot `4d236cfd`: failures at 92/159/189 s
+    then standalone `percan` success at 214 s; boot `39a94504`: KASLR failure
+    at 199 s then standalone `newest` success at 245 s; boot `aa7b14c6`:
+    failures at 88/102/250/343/447 s then hybrid `newest` success at 494 s;
+    boot `1e086b8f`: hybrid failure at 217 s then standalone `classic`
+    success at 265 s). Logs before `2850612` show `DONE failed-clean` without
+    a boot_id field. The 2026-12-31 01:05:05 log (app `a8796eb`, post-`2850612`)
+    captures the first `failed-clean ... boot=` marker,
+    `DONE failed-clean 2026-12-31 01:03:54
+    boot=a6fb8ed4-12e5-4940-9d1e-4b5bb1dc7dfb`, then allows and completes a
+    same-boot retry at uptime 262 s on the same boot id; the marker format
+    and same-boot gating are therefore both log-verified.
+- App UI and legacy shutdown (`626e2e1`, `a8796eb`):
+  - `626e2e1` simplified the Root manager card; manager changes are logged as
+    `Manager selected:` / `Manager changed:` (and `Opened manager:` after
+    `a8796eb`).
+  - `a8796eb` adds the **Open manager** button (opens the currently selected
+    manager package via `openSelectedManager()`; the 2026-12-31 00:19 logs,
+    built from `da385c1` — the same UI change on an earlier rebase, differing
+    mainly by the later `ensureChannelFiles()` guard — show `Opened manager:
+    KernelSU ...` and `Opened manager: KernelSU-Next ...` after switching
+    selection) and disables the legacy non-KernelSU tools and in-process
+    rootserver (`LEGACY_ROOT_TOOLS_ENABLED=false` in
+    `MainActivity.kt`/`MainController.java`, `DITING_ENABLE_ROOT_SERVER 0` in
+    `tool/patch.py`), skipping `ensureChannelFiles()` and writing the KSU final
+    proof `CHILD_FINAL` to `/data/local/tmp/cve99491.sh.out` instead of
+    entering the rootserver loop. `dumpProofs()` also omits the `###srvlog`
+    section entirely while the legacy flag is false. See
+    [`disabled-legacy-tools.md`](disabled-legacy-tools.md). The 2026-12-30
+    exploit logs show the old rootserver pre-create/`ROOTSERVER` proof. The
+    2026-12-31 00:50–01:05 runs built from `a8796eb` contain no
+    `rootserver channel files pre-created`, `SRV start`, or `ROOTSERVER`
+    lines; their `cve99491.sh.out` proof is the new `CHILD_FINAL` line.
+    Historical logs at 00:50/00:51/00:56 still echo stale `###srvlog`
+    `poll alive` lines from a pre-existing file in the proof section, while
+    01:02–01:05 show `###srvlog` empty; the 2026-12-31 02:30:02 log on
+    `8496118` confirms the `dumpProofs()` guard: its proof section ends with
+    `###file .../cve99491.ksu.out` and contains no `###srvlog` line at all.
+
 Results achieved on garnet (the only device with runtime logs):
 
 | Commit | Result achieved |
@@ -345,9 +508,61 @@ Results achieved on garnet (the only device with runtime logs):
 | `5dce49d` | Restored stage-1 behavior byte-identical to `ed07bc5` and added ordered trio selection (`candidates=3`). The earlier AVC run still failed closed at reclaim verification with `n=1036288` (253 pages), consistent with the then-wrong spray call-site; no AVC write, module load, or root proof resulted |
 | `db8cc98` | Corrected spray call-site to `0xd9730`; fresh-boot run (106 s uptime, `--cpu 0-7`) passed touch capture and failed closed at `reclaim unverified ptr=0xffffff899f984000 cpu=7 n=1449984` (the full per-CPU ring), isolating ring overwrite as the blocker; no panic, no module |
 | `7a989aa` | First complete verified successes on garnet in two fresh-boot runs: single-CPU run (uptime 211 s, `--cpu 0`, `--patch-delay 30`, `--attempts 2`) passed fsuid and node writes, round 1 succeeded in 214 ms (AVC total 3669 ms, 1 round); eight-CPU run (uptime 92 s, `--cpu 0-7`, `--patch-delay 5`, `--attempts 4`) verified six AVC-stage writes across capture CPUs 5/4/2/4/6/6, used four tries on node `0xffffff87ef9c33a8`, then opened a fresh node `0xffffff8954e1fb88` in round 2 and succeeded on try 1 in 48 ms (total 8146 ms, 2 rounds). Both runs used official KernelSU v3.3.2 (`me.weishu.kernelsu`), `--avc-mode newest`, `--ksud-mode late-load`, loaded the module, obtained `uid=0` in `u:r:ksu:s0` with SELinux still `Enforcing`, and exited 0 |
-| `aceb0e0` | Aligned hybrid stages to standalone AVC mode behavior while keeping fresh-node invalidation; static/generator validation only, no separate hybrid runtime log yet |
-| `0975f85` | Restored hybrid one-try default and added controllable `--avc-tries` in CLI and app UI; static/generator validation only, no separate hybrid runtime log yet |
-| `b18a8e2` | Added manual standalone AVC rounds control (`--avc-rounds` alias and app field/pref) while hybrid keeps schedule-defined rounds; static/generator validation only, no runtime log yet |
+| `aceb0e0` | Aligned hybrid stages to standalone AVC mode behavior while keeping fresh-node invalidation; static/generator validation at this commit, with later 2026-12-30 hybrid stage-1 logs but no multi-stage hybrid success |
+| `0975f85` | Restored hybrid one-try default and added controllable `--avc-tries` in CLI and app UI; static/generator validation at this commit, later 2026-12-30 logs use `--avc-tries 1` |
+| `b18a8e2` | Added manual standalone AVC rounds control (`--avc-rounds` alias and app field/pref) while hybrid keeps schedule-defined rounds; static/generator validation at this commit, later 2026-12-30 logs use `--avc-rounds` for standalone `percan`/`classic` and `newest` |
+
+#### 2026-12-30/31 garnet results (new logs)
+
+All below are `garnet` logs from `/data/local/tmp/cve99491log/` (53 files,
+including three NUL-only unreadable files at 18:35:06, 19:14:51, and
+00:59:49; 19:54:50 repeats the same 19:44:47 root run plus a later Check).
+The successful end-to-end runs and the partial `finit_module` attempt:
+
+| Log (2026-12-30/31) | App commit | Boot / uptime | Manager | Command summary | AVC result | KernelSU / exit |
+|---|---|---|---|---|---|---|
+| 12-30 17:20:47 | `9e22957af5e0` | `4d236cfd...` / 214 s | KernelSU v3.3.2 | standalone `percan`, spread 8192/600, delay 50, `--avc-rounds 4 --avc-tries 1 --ksud-mode late-load` | round 1 `enforce=1`, round 2 `enforce=0`; total 3396 ms, 2 rounds | `PATCHED=237`, `finit_module=0`, `late-load`, userspace failures=0, exit 0, SUCCESS |
+| 12-30 17:48:01 | `a53faf2986ea` | `c953498e...` / 106 s | KernelSU-Next v3.4.2-412-g637c18ba | hybrid `percan:1:30,allcand:1:30,newest:1:30`, spread 12288/900, delay 30, `--ksud-mode finit_module` | round 1 `percan` `enforce=0`; total 2305 ms, 1 round | `PATCHED=243`, kernel `finit_module=0 errno=0`, but `/data/adb/ksud install` failed with `Error: No such file or directory (os error 2)`, userspace failures=1, `KSU_DONE rc=-1`, exp exit 0, app FAILED (no uid 0 proof) |
+| 12-30 17:56:10 | `a53faf2986ea` | `39a94504...` / 245 s | KernelSU-Next v3.4.2-412 | standalone `newest`, spread 12288/900, delay 30, `--avc-rounds 4 --avc-tries 1 --ksud-mode late-load` | round 1 `enforce=0`, 152 ms; total 2408 ms, 1 round | `PATCHED=243`, `finit_module=0`, `late-load`, userspace failures=0, exit 0, SUCCESS (same log's earlier attempt at 199 s failed KASLR) |
+| 12-30 18:47:54 | `a53faf2986ea` | `aa7b14c6...` / 494 s | FinaSU v2.2.3 | hybrid `newest:1:50,allcand:1:20`, spread 8192/600, delay 10, `--avc-mode classic --avc-rounds 1 --avc-tries 1 --ksud-mode late-load` | stage 1 `newest` `enforce=0`, 138 ms; total 1690 ms, 1 round | dynamic ko-syms resolved=260 (13 added), `PATCHED=259`, `finit_module=0`, `late-load`, exit 0, SUCCESS |
+| 12-30 19:18:56 | `a53faf2986ea` | `5650abfc...` / 194 s | BakaSU v1.0.0 | hybrid `newest:1:20,allcand:1:0`, spread 8192/600, delay 10, `--ksud-mode late-load` | stage 1 `newest` `enforce=0`, 82 ms; total 1694 ms, 1 round | dynamic resolved=243, `PATCHED=242`, `finit_module=0`, `late-load`, exit 0, SUCCESS |
+| 12-30 19:44:47 | `a53faf2986ea` | `29e42cf5...` / 1119 s | KernelSU-Next v3.4.2-434-g88b6b430 (selected BakaSU, changed) | hybrid `newest:1:20,allcand:1:0`, spread 8192/600, delay 10, `--ksud-mode late-load` | stage 1 `newest` `enforce=0`, 97 ms; total 1650 ms, 1 round | dynamic resolved=248 (2 added), `PATCHED=247`, `finit_module=0`, `late-load`, exit 0, SUCCESS |
+| 12-30 20:09:40 | `28506125b105` | `08a83289...` / 217 s | KernelSU-Next v3.4.2-434 (selected KernelSU, changed) | hybrid `classic:1:30,newest:1:10,percan:1:15,allcand:1:25`, spread 16384/1200, delay 30, `--avc-rounds 1 --avc-tries 1 --ksud-mode late-load` | stage 1 `classic` `enforce=0`, 119 ms; total 2871 ms, 1 round | dynamic resolved=248, `PATCHED=247`, `finit_module=0`, `late-load`, exit 0, SUCCESS |
+| 12-30 21:23:43 | `28506125b105` | `1e086b8f...` / 265 s | KernelSU-Next v3.4.2-434 | standalone `classic`, spread 16384/1200, delay 30, `--avc-rounds 3 --avc-tries 1 --ksud-mode late-load` | round 1 `classic` `enforce=0`, 155 ms; total 2965 ms, 1 round | dynamic resolved=248, `PATCHED=247`, `finit_module=0`, `late-load`, exit 0, SUCCESS (same log's earlier hybrid run at 217 s failed AVC round 2) |
+| 12-31 00:56:49 | `a8796eb7bfd9` | `afc2a4bb...` / 347 s | KernelSU-Next v3.4.2-434-g88b6b430 | hybrid `newest:1:0,allcand:1:30,percan:1:30,classic:1:30`, spread 8192/600, delay 30, `--avc-rounds 1 --avc-tries 1 --ksud-mode late-load` | stage 1 `newest` `enforce=0`, 79 ms (`delay=0`); total 1645 ms, 1 round | dynamic resolved=248, `PATCHED=247`, `finit_module=0`, `late-load`, userspace failures=0, `KSU_DONE rc=0`, exit 0, SUCCESS (third run in this log after two failures at 152/251 s) |
+| 12-31 01:05:05 | `a8796eb7bfd9` | `a6fb8ed4...` / 262 s | KernelSU-Next v3.4.2-434-g88b6b430 | hybrid `newest:1:80,allcand:1:0,percan:1:30,classic:1:30`, spread 12288/900, delay 30, `--avc-rounds 1 --avc-tries 1 --ksud-mode late-load` | stage 1 `newest` `enforce=0`, 161 ms (`delay=80`); total 2336 ms, 1 round | dynamic resolved=248, `PATCHED=247`, `finit_module=0`, `late-load`, userspace failures=0, `KSU_DONE rc=0`, exit 0, SUCCESS (same-boot retry after the 01:03:54 `failed-clean ... boot=` marker) |
+| 12-31 02:30:02 | `84961181951e` | `70cf5f12...` / 170 s | KernelSU-Next v3.4.2-434-g88b6b430 (selected KernelSU, changed) | standalone `newest`, spread 16384/1200, delay 20, `--avc-rounds 4 --avc-tries 1 --ksud-mode late-load --syms /data/local/tmp/ko-syms-dynamic.txt` | round 1 `newest` `enforce=1` (rollback invalidated 1/1), round 2 `newest` `enforce=0`; total 6117 ms, 2 rounds | dynamic resolved=248 (2 added), `PATCHED=247`, `finit_module=0`, `late-load`, userspace failures=0, `KSU_DONE rc=0`, exit 0, SUCCESS; proof dump has no `###srvlog` |
+
+Negative/attempt evidence from the same log set:
+
+| Boot / logs | Manager / app | Failure observed |
+|---|---|---|
+| `4d236cfd`, 17:18:45 / 17:19:53 / 17:20:23 / 17:20:47 | KernelSU v3.3.2, `9e22957` | 17:18, 17:19, 17:20:23 failed in stage 5 (`caps: UAF write failed`, `stage 5/9 FAILED: caps incomplete`; `reclaim unverified` / `spray: lost cpu4` / `pin spray: set cpu6 errno=22`, with `affinity read-back dropped 2 of 8`); 17:20:47 succeeded same boot standalone `percan` |
+| `39a94504`, 17:54:40 / 17:55:23 / 17:56:10 | KernelSU-Next v3.4.2-412, `a53faf2` | 17:54 caps failed (`spray: lost cpu7`); 17:55 and 17:56 first attempt failed KASLR (`no evdev node for anchor index 2288/2289`, `verify read failed` x4, `KASLR leak/validation failed (full)`); 17:56 second attempt succeeded standalone `newest` |
+| `5801459d`, 18:37:40 | FinaSU v2.2.3, `a53faf2` | standalone `allcand` failed stage 5 before AVC (`reclaim unverified ... bytes=3317760`, `caps: UAF write failed`) |
+| `aa7b14c6`, 18:41:08 / 18:41:22 / 18:43:50 / 18:45:24 / 18:47:07 / 18:47:54 | FinaSU v2.2.3, `a53faf2` | 18:41:08 preflight only (no manager selected exception); 18:41:22 first no-manager exception then FinaSU KASLR failed; 18:43/18:45 first/18:47 first attempts failed caps (`spray: lost cpu7`, `pin spray ... errno=22`, `reclaim unverified`); 18:45 second attempt hybrid `classic` (schedule `newest:1:30,percan:1:30`) round 1 `newest` `enforce=1`, rollback invalidated 1/1 node, round 2 `candidates=0` -> `avc: no candidate node`, exit 1; 18:47:54 second attempt succeeded hybrid `newest` |
+| `1e086b8f`, 21:22:55 / 21:23:43 | KernelSU-Next v3.4.2-434, `2850612` | 21:22 and 21:23 first attempt hybrid `classic` round 1 `enforce=1`, invalidated node, round 2 `candidates=0` -> `no candidate node` / `setenforce grant failed`, exit 1, Enforcing restored; 21:23 second attempt succeeded standalone `classic` |
+| `c953498e`, 17:48:01 | KernelSU-Next v3.4.2-412, `a53faf2` | AVC `percan` hybrid succeeded but `--ksud-mode finit_module` userspace `ksud install` failed (`Error: No such file or directory (os error 2)`, `userspace failures=1`, `KSU_DONE rc=-1`); app FAILED |
+| `afc2a4bb`, 00:50:01 / 00:51:39 / 00:56:49 | KernelSU-Next v3.4.2-434, `a8796eb` | 00:50 hybrid `newest:1:30,...` at 152 s: round 1 `enforce=1`, rollback invalidated 1/1, round 2 `candidates=0` -> `no candidate node`, total 4633 ms / 2 rounds, exit 1; 00:51 at 251 s retry with `spread 8192 600` and `newest:1:0` schedule failed stage 5 (`uaf: write FAILED target=... mode=switch`, `caps incomplete (eff=0 bnd=0)`), exit 1; 00:56 347 s retry succeeded |
+| `a6fb8ed4`, 01:02:43 / 01:03:40 / 01:05:05 | KernelSU-Next v3.4.2-434, `a8796eb` | 01:02 and 01:03 first run at 121 s failed stage 5 caps (`mode=zero`, `caps incomplete (eff=0x5000e0005000e bnd=0xe)`); 01:03 second run at 178 s with `spread 12288 900` failed stage 4 `no live cred` after repeated `uaf: write FAILED` (`reclaim unverified`), exit 1; 01:05 262 s same-boot retry succeeded |
+
+Other 2026-12-30/31 logs: Shizuku permission requests/failures at 17:06
+(`146da3e`, then Check PASS at uptime 1960 s), 17:16 (`9e22957`, Check PASS at
+2599 s), 17:18:15 Check PASS at 61 s, 17:47 (`a53faf2`, preflight FAIL before
+kernel touch), 19:56 (`2850612`, permission granted then Check PASS at
+1819/1837 s), 20:08 (Check PASS at 118/137 s with manager KernelSU then
+KernelSU-Next), 21:54 (Check PASS at 2099 s), 23:32 (`a6f9c59`, Check only,
+permission not granted; manager scan showed KernelSU -> KernelSU-Next ->
+SukiSU Nova `com.sukisu.nova`), 23:51 (`626e2e1`, permission granted then
+Check PASS at 9156 s), 00:19 (`da385c1`, permission granted then Check PASS
+at 10818 s after `Opened manager:` for KernelSU and KernelSU-Next), 00:48
+(`a8796eb`, Check PASS at uptime 86 s, boot `afc2a4bb`), 00:56 (`a8796eb`,
+also `Opened manager: KernelSU-Next` and Check PASS at 561 s after success).
+The 02:30:02 log on `8496118` also confirms the `dumpProofs()` change: its
+proof files section lists only `.out`, `.exec.out`, `.sh.out`, and `.ksu.out`,
+with no `###srvlog` header or tail. The three NUL-only log files (18:35:06,
+19:14:51, 00:59:49) have no readable output. Full per-file inventory is in
+[`garnet-5.10.246.md`](garnet-5.10.246.md#2026-12-30-log-inventory).
 
 Validation after the commits: `python3 tool/patch.py` generated
 `tool/src/exp.c` deterministically (SHA-256
@@ -356,15 +571,26 @@ Validation after the commits: `python3 tool/patch.py` generated
 after `aceb0e0`, `69cb7489a695dfd3e5645a07466fb7bfaf472c38bc9d3ff604c35d72092f5090`
 after `0975f85`, and
 `e32e54d1379462b2f31d0ab628255cf1b7ade8f21c0f1ec760e8c3c455b1f764`
-after `b18a8e2` on double run), both syntax-check variants passed,
+after `b18a8e2` on double run; later `a8e2f62`+ commits were also regenerated
+deterministically and syntax-checked — see section 8 commits and the validation
+note in `garnet-5.10.246.md`). Both syntax-check variants passed,
 `git diff --check` was clean, and `direct_uaf_write_ex()` remained
-byte-identical to `ed07bc5`. No successful log exists for the earlier
-wrong-call-site or full-ring-overwrite states; those are documented as
-negative stages. Runtime limits: the 2026-12-26 verified runs exercised only
-`--avc-mode newest` with official KernelSU v3.3.2 and `late-load`; `allcand`
-has only the earlier 2026-12-25 KernelSU-Next log, and `percan`, `classic`,
-hybrid `--avc-schedule`, and `finit_module` userspace install remain
-unverified on-device at `7a989aa`/`b18a8e2`.
+byte-identical to `ed07bc5` at `b18a8e2`; `a8e2f62` then deliberately routed
+all direct UAF stores through the verified helper. No successful log exists
+for the earlier wrong-call-site or full-ring-overwrite states; those are
+documented as negative stages. Runtime limits: the 2026-12-26 verified runs
+exercised only `--avc-mode newest` with official KernelSU v3.3.2 and
+`late-load`. The 2026-12-30/31 logs extend runtime coverage to standalone
+`percan` (KernelSU v3.3.2, 2-round success), standalone `classic`
+(KernelSU-Next v3.4.2-434, 1-round success), and hybrid stage-1 `newest`
+(FinaSU, BakaSU, KernelSU-Next) and stage-1 `classic` (KernelSU-Next); all
+loaded via `late-load` with dynamic `ko_syms` and `finit_module=0` kernel
+loading. Still without a confirmed success log: standalone `allcand` after
+`7a989aa` (the 2026-12-30 18:37 attempt failed before AVC), any hybrid stage
+after stage 1 (multi-stage continuation reached round 2 with `candidates=0`
+at 18:45, 21:22/21:23, and 00:50), and `--ksud-mode finit_module` userspace
+install (17:48 failed at `ksud install` while kernel `finit_module()` itself
+succeeded in every modern log).
 
 ### Verification limits and resume notes
 
@@ -398,18 +624,37 @@ unverified on-device at `7a989aa`/`b18a8e2`.
   kprobe-verified AVC on official KernelSU v3.3.2 with `--avc-mode newest`
   and `--ksud-mode late-load`, once on one CPU and once on eight CPUs (see
   section 7 and `garnet-5.10.246.md`).
-- Still without a separate on-device log: `--avc-mode percan`, `--avc-mode
-  classic`, multi-stage/hybrid `--avc-schedule` combinations (hybrid stages
-  now mirror standalone mode logic; awaiting a device log), and the
-  `--ksud-mode finit_module` userspace-install branch (the module itself is
-  loaded via `finit_module` in both modes). Do not mark those specific paths
-  as device-verified until a log is saved.
+- The 2026-12-30/31 logs (53 files) add `percan`, `classic`, hybrid
+  stage-1, dynamic `ko_syms`, 256 GiB KASLR slides (up to 182.67 GiB), and
+  same-boot retry evidence on six manager builds/versions:
+  - Successes (10 runs): `percan` 17:20:47; `newest` 17:56:10 and 02:30:02
+    (`8496118`, whose proof dump has no `###srvlog`); hybrid stage-1
+    `newest` 18:47:54 (FinaSU), 19:18:56 (BakaSU), 19:44:47
+    (KernelSU-Next-434), 00:56:49 (KernelSU-Next-434); hybrid stage-1
+    `classic` 20:09:40 (KernelSU-Next-434); standalone `classic` 21:23:43
+    (KernelSU-Next-434); `01:05:05` same-boot retry after the first captured
+    `failed-clean ... boot=` marker (`a8796eb`).
+  - `late-load` succeeded in every successful log and in the 18:45/21:22/
+    21:23/00:50/00:51/01:02/01:03 failures. `--ksud-mode finit_module`
+    (17:48:01) loaded the module via `finit_module=0 errno=0` but failed
+    `/data/adb/ksud install` with `Error: No such file or directory (os error
+    2)` (`KSU_DONE rc=-1`, no uid 0 proof).
+  - Remaining gaps: standalone `allcand` has only the 2026-12-25
+    `606471e` KernelSU-Next success; its 2026-12-30 18:37 attempt failed in
+    stage 5 before AVC. No hybrid log confirms success beyond stage 1;
+    attempted continuations reached round 2 with `candidates=0`. No diting
+    log exists.
+- Three logs are NUL-only/unreadable (`18:35:06`, `19:14:51`, `00:59:49`);
+  `19:54:50` repeats the 19:44:47 run and appends a Check. Do not count
+  duplicate log files as separate successes.
 - For diting, still unverified on device: the boot KASAN/MTE state (a
   tag-faulting UAF would stop the chain), tracefs trigger write permission,
   evdev read access, SELinux policy around the enforce open, and KSU manager
   loading. `port/diting-5.10.246.profile.json` stays `verified: 0`.
   `port/garnet-5.10.246.profile.json` is `verified: 1` with the garnet runtime
-  checks recorded from 2026-12-12, 2026-12-25, and 2026-12-26.
+  checks recorded from 2026-12-12, 2026-12-25, and 2026-12-26; the profile
+  file itself was not regenerated, and the newer 2026-12-30/31 evidence is
+  recorded in these docs and `/data/local/tmp/cve99491log/`.
 - To resume a tool change: edit `tool/patch.py`, run `python3 tool/patch.py`,
   confirm a second run makes no further diff, run
   `gcc -fsyntax-only -std=gnu11 -DNO_KSU -Itool/src tool/src/exp.c
