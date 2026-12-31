@@ -71,11 +71,11 @@ CVE-2026-99490 has its own Route 4 profile,
 read-only validator, [`validate_garnet_99490_profile.py`](../port/validate_garnet_99490_profile.py),
 and a port checklist/risk register,
 [`cve-2026-99490-garnet-checklist.md`](cve-2026-99490-garnet-checklist.md).
-This is static preparation only: no 99490 app code or engine has been added,
-no 99490 module/LKO has been loaded, and Route 4 has not been executed on
-garnet. The profile is also copied to
-`/sdcard/garnet-5.10.246-99490.profile`. Keep it and any future 99490
-package, binary, logs, manager LKO/ksud path, and state separate from
+The separate `com.hawks.cve99490` APK (`app99490/`) and Rust Route 4 engine
+(`exploit99490/`) are implemented and statically checked, but no 99490
+module/LKO has been loaded and Route 4 has not been executed on garnet. The
+profile is also copied to `/sdcard/garnet-5.10.246-99490.profile`. Keep the
+99490 package, binary, logs, manager LKO/ksud path, and state separate from
 CVE-2026-99491.
 
 ### Symbol and disassembly cross-checks

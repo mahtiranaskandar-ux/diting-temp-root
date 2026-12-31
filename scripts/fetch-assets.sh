@@ -44,7 +44,27 @@ cp -f "$KSU/ko_syms_5.10.246-garnet-diting.txt" "$ASSETS/ko-syms-5.10.246-garnet
 rm -rf "$ASSETS/managers"
 rm -f "$ASSETS/manifest.json" "$ASSETS/ksu-a12.ko" "$ASSETS/libksud.so"
 
+# Independent CVE-2026-99490 assets.  No manager APK/libksud/LKO is bundled;
+# only the garnet profile, static fallback symbols, kallsyms and engine binary.
+ASSETS_99490="$ROOT/app99490/assets"
+[ -f "$ASSETS_99490/garnet-5.10.246-99490.profile" ] \
+    || fail "missing $ASSETS_99490/garnet-5.10.246-99490.profile"
+[ -f "$ASSETS_99490/ko-syms-99490-garnet-5.10.246.txt" ] \
+    || fail "missing $ASSETS_99490/ko-syms-99490-garnet-5.10.246.txt"
+[ -f "$ASSETS_99490/kallsyms/garnet-5.10.246.kallsyms.txt.gz" ] \
+    || fail "missing $ASSETS_99490/kallsyms/garnet-5.10.246.kallsyms.txt.gz"
+if command -v cargo >/dev/null 2>&1; then
+    sh "$ROOT/exploit99490/build.sh"
+else
+    echo "[!] cargo not found; skipping CVE-2026-99490 engine build" >&2
+    [ -x "$ASSETS_99490/cve99490" ] || fail "missing $ASSETS_99490/cve99490"
+fi
+
 echo "[+] assets ready (managers are discovered at runtime):"
 sha256sum "$ASSETS/exp" "$ASSETS/exp-ksu" \
     "$ASSETS/ko-syms-5.10.246-garnet-diting.txt" \
-    "$ASSETS/kallsyms/garnet-5.10.246.kallsyms.txt.gz"
+    "$ASSETS/kallsyms/garnet-5.10.246.kallsyms.txt.gz" \
+    "$ASSETS_99490/garnet-5.10.246-99490.profile" \
+    "$ASSETS_99490/ko-syms-99490-garnet-5.10.246.txt" \
+    "$ASSETS_99490/kallsyms/garnet-5.10.246.kallsyms.txt.gz" \
+    "$ASSETS_99490/cve99490"

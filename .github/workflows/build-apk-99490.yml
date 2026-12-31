@@ -1,0 +1,127 @@
+name: Build CVE-2026-99490 APK
+
+on:
+  push:
+    branches:
+      - feat/cve-2026-99490
+  pull_request:
+    branches:
+      - feat/cve-2026-99490
+  workflow_dispatch:
+
+concurrency:
+  group: "${{ github.workflow }}-${{ github.ref }}"
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk-99490:
+    name: Build CVE-2026-99490 APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout app code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: 21
+          distribution: zulu
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+
+      - name: Cache Android SDK components
+        id: cache-android
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.ANDROID_HOME }}/build-tools/37.0.0
+            ${{ env.ANDROID_HOME }}/platforms/android-37.2
+            ${{ env.ANDROID_HOME }}/ndk/29.0.14206865
+          key: android-sdk-37.2-bt37.0.0-ndk29-linux
+
+      - name: Install Android SDK components
+        if: steps.cache-android.outputs.cache-hit != 'true'
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager --install "build-tools;37.0.0" "platforms;android-37.2" "ndk;29.0.14206865"
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Test CVE-2026-99490 engine
+        run: |
+          set -euo pipefail
+          cargo test --manifest-path exploit99490/Cargo.toml --bin cve99490
+
+      - name: Build CVE-2026-99490 engine + assets
+        env:
+          ANDROID_NDK: ${{ env.ANDROID_HOME }}/ndk/29.0.14206865
+          CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER: ${{ env.ANDROID_HOME }}/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang
+        run: |
+          set -euo pipefail
+          sh exploit99490/build.sh
+          ls -la app99490/assets/ app99490/assets/kallsyms/
+
+      - name: Verify CVE-2026-99490 assets
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import gzip, hashlib
+          from pathlib import Path
+          assets = Path("app99490/assets")
+          profile = assets / "garnet-5.10.246-99490.profile"
+          digest = hashlib.sha256(profile.read_bytes()).hexdigest()
+          expected = "da65a5d751ee5ce3c75ed18285dd861b2c8e2b5356a6abc64eba80929147463b"
+          assert digest == expected, f"profile sha256 mismatch: {digest}"
+          for f in ("cve99490", "ko-syms-99490-garnet-5.10.246.txt",
+                    "kallsyms/garnet-5.10.246.kallsyms.txt.gz"):
+              p = assets / f
+              assert p.is_file() and p.stat().st_size > 0, f"missing or empty asset: {p}"
+          assert (assets / "cve99490").stat().st_mode & 0o111, "engine is not executable"
+          with gzip.open(assets / "kallsyms/garnet-5.10.246.kallsyms.txt.gz", "rt") as fh:
+              first = fh.readline().strip()
+          assert " _text" in first, f"unexpected kallsyms header: {first!r}"
+          print("[+] CVE-2026-99490 assets verified")
+          PY
+
+      - name: Build CVE-2026-99490 APK
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew :app99490:assembleDebug --no-daemon --stacktrace
+          APK=$(find build/app99490/outputs/apk/debug -maxdepth 1 -name '*.apk' | head -n 1)
+          test -n "$APK"
+          cp -f "$APK" GarnetDitingTempRoot99490.apk
+
+      - name: Verify CVE-2026-99490 APK
+        run: |
+          set -euo pipefail
+          ls -la GarnetDitingTempRoot99490.apk
+          sha256sum GarnetDitingTempRoot99490.apk
+          echo "--- assets in APK ---"
+          unzip -l GarnetDitingTempRoot99490.apk | grep -E 'assets/(cve99490|garnet-5.10.246-99490\.profile|ko-syms-99490|kallsyms)' || true
+          AAPT2=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name aapt2 2>/dev/null | sort | tail -1)
+          if [ -n "$AAPT2" ]; then
+            "$AAPT2" dump badging GarnetDitingTempRoot99490.apk | head -5
+          fi
+
+      - name: Upload CVE-2026-99490 APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: GarnetDitingTempRoot99490-garnet
+          path: GarnetDitingTempRoot99490.apk
+          archive: false
+          retention-days: 30

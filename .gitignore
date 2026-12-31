@@ -41,3 +41,9 @@ app/assets/exp
 app/assets/exp-ksu
 app/assets/ko-syms-5.10.246-garnet-diting.txt
 *.bak
+
+# independent CVE-2026-99490 build outputs
+exploit99490/target/
+app99490/assets/cve99490
+app99490/GarnetDitingTempRoot99490.apk
+app99490/GarnetDitingTempRoot99490.apk.idsig

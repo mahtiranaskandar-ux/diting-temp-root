@@ -29,3 +29,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "GarnetDitingTempRoot"
 include(":app")
+include(":app99490")
