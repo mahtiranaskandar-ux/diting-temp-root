@@ -1092,6 +1092,8 @@ public final class MainController {
             engineEnv.put("CREDLOAD_PROOF_OUT", PROOF_OUT);
             engineEnv.put("CREDLOAD_KSU_PROOF", PROOF_KSU);
             engineEnv.put("CREDLOAD_APPROVED", "1");
+            engineEnv.put("WACOM_99490_RACE", "1");
+            engineEnv.put("WORKTOUCH_RACE", "1");
             engineEnv.put("P3_CREDLEAK", "1");
             engineEnv.put("P3_WOFF", "0x30");
             engineEnv.put("P3_WSIZE", "32");
