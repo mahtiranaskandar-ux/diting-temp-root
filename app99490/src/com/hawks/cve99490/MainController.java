@@ -88,7 +88,7 @@ public final class MainController {
     public static final String EXPECTED_KMI = "android12-5.10";
     public static final String PROFILE_ASSET = "garnet-5.10.246-99490.profile";
     public static final String PROFILE_SHA256 =
-            "b2df19f8255b22b99b54fadb9aaa7dd6af0d2cafe2a91b2fe89bd0df2c66aaa8";
+            "c0fd5867fe4bf613cd3497e88984ab98a60be9f9366ea99ca6351b157603f353";
     private static final String ENGINE_ASSET = "cve99490";
     private static final String STATIC_SYMS_ASSET = "ko-syms-99490-garnet-5.10.246.txt";
     private static final String WORK = "/data/local/tmp/cve99490app";
@@ -97,6 +97,7 @@ public final class MainController {
     private static final String PROOF_EXEC = "/data/local/tmp/cve99490.exec.out";
     private static final String PROOF_SH = "/data/local/tmp/cve99490.sh.out";
     private static final String PROOF_KSU = "/data/local/tmp/cve99490.ksu.out";
+    private static final String STAGE_DEV = "/data/local/tmp/cve99490.stage";
     private static final String KO_DEV = "/data/local/tmp/cve99490.raw.ko";
     private static final String SYMS_STATIC_DEV = "/data/local/tmp/cve99490.syms.static.txt";
     private static final String SYMS_DYN_DEV = "/data/local/tmp/cve99490.syms.dynamic.txt";
@@ -144,6 +145,7 @@ public final class MainController {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final ExecutorService managerWorker = Executors.newSingleThreadExecutor();
     private final AtomicBoolean managerScanRunning = new AtomicBoolean(false);
+    private final AtomicBoolean stageDumpPending = new AtomicBoolean(false);
     private final AtomicBoolean managerRescanRequested = new AtomicBoolean(false);
     private final Object managerLock = new Object();
     private volatile boolean busy;
@@ -176,6 +178,9 @@ public final class MainController {
                 append("[*] Shizuku binder received.");
                 refreshStatus();
                 schedulePendingLogFlush();
+                if (stageDumpPending.get() && shizukuPermissionGranted()) {
+                    scheduleStageDump("previous run");
+                }
                 if (!lastScanUsedShell && shizukuPermissionGranted()) {
                     refreshManagers();
                 }
@@ -199,6 +204,9 @@ public final class MainController {
                         if (grantResult == PackageManager.PERMISSION_GRANTED) {
                             refreshManagers();
                             schedulePendingLogFlush();
+                            if (stageDumpPending.get()) {
+                                scheduleStageDump("previous run");
+                            }
                         }
                     }
                 });
@@ -954,6 +962,9 @@ public final class MainController {
         append("[*] domain: " + pf.idZ);
 
         try {
+            // Never let a stale breadcrumb from an older attempt masquerade as
+            // this run's state. The engine creates a fresh file on startup.
+            ShizukuShell.sh("rm -f " + STAGE_DEV + " 2>/dev/null || true", 10000, null);
             verifyProfileAssetHash();
             ShizukuShell.pushAsset(context.getAssets(), ENGINE_ASSET,
                     WORK + "/cve99490", 0755, this::append);
@@ -1226,7 +1237,7 @@ public final class MainController {
     private void dumpProofs() {
         try {
             String script = "for f in " + PROOF_OUT + " " + PROOF_EXEC + " " + PROOF_SH + " "
-                    + PROOF_KSU + "; do "
+                    + PROOF_KSU + " " + STAGE_DEV + "; do "
                     + "echo \"###file $f\"; cat \"$f\" 2>/dev/null || echo '(missing)'; done";
             ShizukuShell.Result r = ShizukuShell.sh(script, 30000, null);
             if (r.channelDead || r.timedOut || r.code != 0) {
@@ -1679,6 +1690,10 @@ public final class MainController {
             appendLastOutput();
             writeMarker("ACKNOWLEDGED " + now());
         }
+        if (!text.startsWith("DONE aborted-preflight")
+                && !text.startsWith("DONE invalid-params")) {
+            requestStageDump("previous run");
+        }
     }
 
     /** Last exploit stdout captured before the Shizuku channel died. */
@@ -1729,6 +1744,43 @@ public final class MainController {
         for (int i = from; i < lines.length; i++) {
             if (!lines[i].trim().isEmpty()) append("  " + lines[i]);
         }
+    }
+
+    private void requestStageDump(String label) {
+        stageDumpPending.set(true);
+        scheduleStageDump(label);
+    }
+
+    /**
+     * Read the 99490-private persistent stage breadcrumb through the Shizuku
+     * shell on the manager worker. This is the only remote read that survives a
+     * panic/reboot and is surfaced after an interrupted previous run.
+     */
+    private void scheduleStageDump(final String label) {
+        managerWorker.execute(new Runnable() {
+            @Override
+            public void run() {
+                if (!stageDumpPending.get() || !shizukuPermissionGranted()) return;
+                try {
+                    ShizukuShell.Result r = ShizukuShell.sh(
+                            "if [ -f " + STAGE_DEV + " ]; then cat " + STAGE_DEV
+                                    + " 2>/dev/null; fi",
+                            10000, null);
+                    if (r.channelDead || r.timedOut || r.code != 0) return;
+                    String stage = r.stdout.trim();
+                    if (stage.isEmpty()) return;
+                    stageDumpPending.set(false);
+                    String[] lines = stage.split("\n");
+                    int from = Math.max(0, lines.length - 120);
+                    append("---- persistent 99490 stage (" + label + ", tail) ----");
+                    for (int i = from; i < lines.length; i++) {
+                        if (!lines[i].trim().isEmpty()) append("  " + lines[i]);
+                    }
+                } catch (Throwable t) {
+                    append("[!] could not read 99490 stage file: " + t);
+                }
+            }
+        });
     }
 
     private static String now() {

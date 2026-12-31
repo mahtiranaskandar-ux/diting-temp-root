@@ -32,6 +32,7 @@ REQUIRED_FIELDS = (
     "uhid_hid_start",
     "skb_site",
     "hid_open_report",
+    "wacom_start",
     "wacom_hid_str",
     "uhid_raw_request",
     "selinux_state",
@@ -57,6 +58,7 @@ PROFILE_SYMBOL = {
     "uhid_hid_start": "uhid_hid_start",
     "skb_site": "skb_site",  # call-site checked separately
     "hid_open_report": "hid_open_report",
+    "wacom_start": "uclogic_resume.cfi_jt",
     "uhid_raw_request": "uhid_hid_raw_request",
     "selinux_state": "selinux_state",
     "wacom_udev_list_lock": "wacom_udev_list_lock",
@@ -443,6 +445,26 @@ def main() -> int:
     checker.check(
         worker_target is not None and worker_fn is not None and worker_target == worker_fn,
         f"worker_link 0x{worker_link:x}: cfi_jt branches to uhid_device_add_worker",
+    )
+
+    print("\n== wacom_start CFI thunk ==")
+    wacom_start = profile["wacom_start"]
+    start_thunk_lo = 0xFFFFFFC00982CC20
+    start_thunk_hi = 0xFFFFFFC00982CD10
+    checker.check(
+        start_thunk_lo <= wacom_start <= start_thunk_hi
+        and (wacom_start - start_thunk_lo) % 8 == 0,
+        f"wacom_start 0x{wacom_start:x}: inside start-signature thunk range "
+        f"0x{start_thunk_lo:x}..0x{start_thunk_hi:x}",
+    )
+    wacom_start_target = checker.thunk_target(wacom_start)
+    uclogic_fn = checker.sym("uclogic_resume")
+    checker.check(
+        wacom_start_target is not None
+        and uclogic_fn is not None
+        and wacom_start_target == uclogic_fn,
+        f"wacom_start 0x{wacom_start:x}: CFI thunk branches to uclogic_resume "
+        f"(0x{uclogic_fn:x})" if uclogic_fn is not None else "uclogic_resume symbol missing",
     )
 
     print("\n== uhid_hid_driver table ==")

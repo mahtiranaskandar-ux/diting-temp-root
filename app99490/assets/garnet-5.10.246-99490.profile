@@ -14,6 +14,8 @@ uhid_hid_driver=0xffffffc00a8f1d78
 uhid_hid_start=0xffffffc009122958
 skb_site=0xffffffc0092d9730
 hid_open_report=0xffffffc00910c010
+# Safe non-zero start callback: uclogic_resume.cfi_jt (classic CFI thunk).
+wacom_start=0xffffffc00982ccc8
 wacom_hid_str=0xffffffc00a0b4e31
 uhid_raw_request=0xffffffc009123290
 selinux_state=0xffffffc00aa53b90
