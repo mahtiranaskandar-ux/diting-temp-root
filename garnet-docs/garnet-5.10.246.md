@@ -64,6 +64,20 @@ diting device. The garnet profile's `garnet_evidence` block records the checks
 and the layout caveat; its `runtime_checks` block records the read-only
 HWCAP2/MTE/KFENCE observations and the 2026-12-12 run outcome.
 
+### CVE-2026-99490 static preparation (separate from 99491)
+
+CVE-2026-99490 has its own Route 4 profile,
+[`garnet-5.10.246-99490.profile`](../port/garnet-5.10.246-99490.profile), a
+read-only validator, [`validate_garnet_99490_profile.py`](../port/validate_garnet_99490_profile.py),
+and a port checklist/risk register,
+[`cve-2026-99490-garnet-checklist.md`](cve-2026-99490-garnet-checklist.md).
+This is static preparation only: no 99490 app code or engine has been added,
+no 99490 module/LKO has been loaded, and Route 4 has not been executed on
+garnet. The profile is also copied to
+`/sdcard/garnet-5.10.246-99490.profile`. Keep it and any future 99490
+package, binary, logs, manager LKO/ksud path, and state separate from
+CVE-2026-99491.
+
 ### Symbol and disassembly cross-checks
 
 Run against the checked-in garnet kallsyms dump and the garnet
