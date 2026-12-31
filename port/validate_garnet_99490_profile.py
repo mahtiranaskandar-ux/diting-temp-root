@@ -558,8 +558,8 @@ def main() -> int:
     checker.check_call_site(
         "skb_site",
         profile["skb_site"],
+        "__alloc_skb",
         "alloc_skb_with_frags",
-        "sock_alloc_send_pskb",
     )
 
     print("\n== low-21 allocation sites ==")

@@ -84,7 +84,7 @@ jobs:
           assets = Path("app99490/assets")
           profile = assets / "garnet-5.10.246-99490.profile"
           digest = hashlib.sha256(profile.read_bytes()).hexdigest()
-          expected = "da65a5d751ee5ce3c75ed18285dd861b2c8e2b5356a6abc64eba80929147463b"
+          expected = "b2df19f8255b22b99b54fadb9aaa7dd6af0d2cafe2a91b2fe89bd0df2c66aaa8"
           assert digest == expected, f"profile sha256 mismatch: {digest}"
           for f in ("cve99490", "ko-syms-99490-garnet-5.10.246.txt",
                     "kallsyms/garnet-5.10.246.kallsyms.txt.gz"):

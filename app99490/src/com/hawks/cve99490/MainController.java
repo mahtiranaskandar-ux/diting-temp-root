@@ -88,7 +88,7 @@ public final class MainController {
     public static final String EXPECTED_KMI = "android12-5.10";
     public static final String PROFILE_ASSET = "garnet-5.10.246-99490.profile";
     public static final String PROFILE_SHA256 =
-            "da65a5d751ee5ce3c75ed18285dd861b2c8e2b5356a6abc64eba80929147463b";
+            "b2df19f8255b22b99b54fadb9aaa7dd6af0d2cafe2a91b2fe89bd0df2c66aaa8";
     private static final String ENGINE_ASSET = "cve99490";
     private static final String STATIC_SYMS_ASSET = "ko-syms-99490-garnet-5.10.246.txt";
     private static final String WORK = "/data/local/tmp/cve99490app";
