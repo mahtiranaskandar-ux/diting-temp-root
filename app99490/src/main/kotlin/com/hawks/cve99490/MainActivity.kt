@@ -592,16 +592,16 @@ private fun settingsSummary(params: MainController.RunParams): String =
     "Max patch races: ${params.maxPatch} · modargs: ${params.modargs}"
 
 private fun rootConfirmMessage(): String =
-    "This runs the independent CVE-2026-99490 Route 4 (credload) flow on garnet"
-        + " 5.10.246 only.\n\n"
-        + "- Separate package com.hawks.cve99490, profile, engine, symbol table,"
-        + " module path, manager path and proofs.\n"
-        + "- Memory only: root comes from the selected KernelSU manager LKO and"
-        + " disappears after reboot.\n"
-        + "- A missed reclaim can PANIC/REBOOT the device. There is NO automatic"
-        + " retry.\n"
-        + "- Requires: exact garnet release, Enforcing, uid 2000 shell domain,"
-        + " uptime >= 60 s, tracefs + /dev/uhid, and no kernelsu module loaded.\n"
-        + "- The manager's libksud.so is used for module extraction and late-load"
-        + " / root proof.\n\n"
-        + "Tap Run once only after the Check preflight passes."
+    "This runs the independent CVE-2026-99490 Route 4 (credload) flow on garnet" +
+        " 5.10.246 only.\n\n" +
+        "- Separate package com.hawks.cve99490, profile, engine, symbol table," +
+        " module path, manager path and proofs.\n" +
+        "- Memory only: root comes from the selected KernelSU manager LKO and" +
+        " disappears after reboot.\n" +
+        "- A missed reclaim can PANIC/REBOOT the device. There is NO automatic" +
+        " retry.\n" +
+        "- Requires: exact garnet release, Enforcing, uid 2000 shell domain," +
+        " uptime >= 60 s, tracefs + /dev/uhid, and no kernelsu module loaded.\n" +
+        "- The manager's libksud.so is used for module extraction and late-load" +
+        " / root proof.\n\n" +
+        "Tap Run once only after the Check preflight passes."
